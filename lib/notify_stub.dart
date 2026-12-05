@@ -18,9 +18,22 @@ const _details = NotificationDetails(
   ),
 );
 
-Future<void> _init() => _ready ??= _plugin.initialize(
-      const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-    );
+Future<void> _init() => _ready ??= _initOnce();
+
+Future<void> _initOnce() async {
+  await _plugin.initialize(
+    const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+  );
+  // القناة لازم تكون موجودة قبل ما يوصل أي Push علشان يظهر بنفس الأهمية العالية.
+  await _android?.createNotificationChannel(
+    const AndroidNotificationChannel(
+      'stock_alerts',
+      'تنبيهات المخزون',
+      description: 'الأصناف اللي وصلت للحد الأدنى أو الأقصى',
+      importance: Importance.high,
+    ),
+  );
+}
 
 AndroidFlutterLocalNotificationsPlugin? get _android =>
     _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();

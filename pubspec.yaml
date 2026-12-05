@@ -13,6 +13,8 @@ dependencies:
     sdk: flutter
   shared_preferences: ^2.3.0
   supabase_flutter: ^2.8.0
+  firebase_core: ^5.1.0 # للإشعارات Push بس (بيتشال من نسخة ويندوز في الـ CI)
+  firebase_messaging: ^17.0.1
   flutter_local_notifications: 19.5.0
   timezone: ^0.10.0
   pdf: ^3.11.0

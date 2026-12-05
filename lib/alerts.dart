@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,9 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/format.dart';
 import 'core/models.dart';
 import 'core/pos_data.dart';
+import 'remote_alerts.dart';
 import 'notify_stub.dart' if (dart.library.js_interop) 'notify_web.dart' as notify;
 
 const _alertKey = 'khalifa_pos_alert_state_v1';
+const _remoteKey = 'khalifa_pos_remote_alert_state_v1';
 
 String limitText(Product p, double v) => p.isBulk ? bagStockText(v, p.bagWeightKg, withTotal: true) : '${num2(v)} ${p.unitName}';
 
@@ -16,10 +19,15 @@ String limitText(Product p, double v) => p.isBulk ? bagStockText(v, p.bagWeightK
 /// - الحد الأدنى: إشعار يومي لكل صنف تحت الحد، بعد الساعة المحددة في الإعدادات.
 /// على أندرويد فيه ملخص يومي مجدول بيوصل والتطبيق مقفول. التنبيهات جوه التطبيق (الجرس) شغالة دايماً.
 class AlertEngine {
-  AlertEngine(this._prefs) {
+  AlertEngine(this._prefs, {AlertSender? sender, bool Function()? canSend})
+      : _send = sender ?? sendShopAlerts,
+        _canSend = canSend ?? (() => false) {
     _load();
+    _loadRemote();
   }
   final SharedPreferences _prefs;
+  final AlertSender _send;
+  final bool Function() _canSend;
   final Set<int> _maxSent = {};
   final Set<int> _minSent = {};
   String _lastMinDay = '';
@@ -44,7 +52,93 @@ class AlertEngine {
   Future<void> _persist() =>
       _prefs.setString(_alertKey, jsonEncode({'maxSent': _maxSent.toList(), 'minSent': _minSent.toList(), 'lastMinDay': _lastMinDay}));
 
+  // ---------- Push لباقي أجهزة المدير (عن طريق Supabase + Firebase) ----------
+  // بتتبعت مرة واحدة بس لما الصنف يعدّي الحد (مش كل بيعة)، علشان استهلاك الباقة المجانية يفضل صفر تقريباً.
+  // أول مرة بنسجّل الوضع الحالي من غير ما نبعت، فمفيش سيل إشعارات وقت التفعيل.
+  final Set<int> _rMax = {}, _rMin = {};
+  bool _rInit = false, _rBusy = false;
+  DateTime? _rRetryAt;
+
+  void _loadRemote() {
+    final raw = _prefs.getString(_remoteKey);
+    if (raw == null) return;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      _rMax.addAll((m['max'] as List? ?? const []).map((e) => (e as num).toInt()));
+      _rMin.addAll((m['min'] as List? ?? const []).map((e) => (e as num).toInt()));
+      _rInit = m['init'] == true;
+    } catch (_) {}
+  }
+
+  Future<void> _persistRemote() =>
+      _prefs.setString(_remoteKey, jsonEncode({'init': _rInit, 'max': _rMax.toList(), 'min': _rMin.toList()}));
+
+  Future<void> checkRemote(PosData d, {DateTime? now}) async {
+    if (_rBusy || !d.settings.alertsOn || !_canSend()) return;
+    final t = now ?? DateTime.now();
+    final retry = _rRetryAt;
+    if (retry != null && t.isBefore(retry)) return;
+    _rBusy = true;
+    try {
+      final high = d.highProducts;
+      final low = d.lowProducts;
+      final highIds = {for (final p in high) p.id};
+      final lowIds = {for (final p in low) p.id};
+      final before = _rMax.length + _rMin.length;
+      _rMax.retainWhere(highIds.contains);
+      _rMin.retainWhere(lowIds.contains);
+      var changed = before != _rMax.length + _rMin.length;
+      if (!_rInit) {
+        _rMax.addAll(highIds);
+        _rMin.addAll(lowIds);
+        _rInit = true;
+        await _persistRemote();
+        return;
+      }
+      final fresh = <({int id, bool isMax, AlertEvent event})>[
+        for (final p in high)
+          if (!_rMax.contains(p.id))
+            (
+              id: p.id,
+              isMax: true,
+              event: AlertEvent(
+                'وصل للحد الأقصى: ${p.name}',
+                'المخزون ${p.stockText} (الحد الأقصى ${limitText(p, p.maxStock)})',
+                'max-${p.id}',
+              ),
+            ),
+        for (final p in low)
+          if (!_rMin.contains(p.id))
+            (
+              id: p.id,
+              isMax: false,
+              event: AlertEvent(
+                'وصل للحد الأدنى: ${p.name}',
+                'المتبقي ${p.stockText} (الحد الأدنى ${limitText(p, p.minStock)})',
+                'min-${p.id}',
+              ),
+            ),
+      ];
+      if (fresh.isNotEmpty) {
+        final batch = fresh.take(10).toList(); // طلب واحد لكل دفعة، والباقي في الدورة اللي بعدها
+        if (await _send([for (final f in batch) f.event])) {
+          for (final f in batch) {
+            (f.isMax ? _rMax : _rMin).add(f.id);
+          }
+          _rRetryAt = null;
+          changed = true;
+        } else {
+          _rRetryAt = t.add(const Duration(minutes: 2));
+        }
+      }
+      if (changed) await _persistRemote();
+    } finally {
+      _rBusy = false;
+    }
+  }
+
   Future<void> check(PosData d, {DateTime? now}) async {
+    unawaited(checkRemote(d, now: now));
     if (_busy) return;
     _busy = true;
     try {

@@ -11,6 +11,7 @@ import 'alerts.dart';
 import 'auth.dart';
 import 'core/models.dart';
 import 'core/pos_data.dart';
+import 'push.dart';
 
 const _dataKey = 'khalifa_pos_data_v1';
 
@@ -45,8 +46,15 @@ class PosStore extends ChangeNotifier {
   /// فحص التنبيهات كل دقيقة والتطبيق مفتوح.
   void _startAlerts() {
     unawaited(alerts.check(data));
-    _alertTimer = Timer.periodic(const Duration(minutes: 1), (_) => unawaited(alerts.check(data)));
+    _syncPush();
+    _alertTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(alerts.check(data));
+      _syncPush();
+    });
   }
+
+  /// تسجيل الجهاز لاستقبال Push لما المستخدم يكون داخل والتنبيهات شغالة (أندرويد بس، ورخيصة لو مفيش تغيير).
+  void _syncPush() => unawaited(syncPush(user != null && data.settings.alertsOn));
 
   /// حفظ البيانات في التخزين المحلي للمتصفح.
   Future<void> _save() async {
@@ -63,7 +71,7 @@ class PosStore extends ChangeNotifier {
   }
 
   final SharedPreferences _prefs;
-  late final AlertEngine alerts = AlertEngine(_prefs);
+  late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => user != null && auth != null);
   Timer? _alertTimer;
   PosData data;
   String? loadError;
@@ -78,6 +86,7 @@ class PosStore extends ChangeNotifier {
     notifyListeners();
     _save();
     unawaited(alerts.check(data));
+    _syncPush();
     return result;
   }
 
@@ -286,6 +295,7 @@ class PosStore extends ChangeNotifier {
     if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
     user = await a.signIn(identifier, password);
     notifyListeners();
+    _syncPush();
   }
 
   /// مراجعة الحساب مع السيرفر: لو اتوقف أو اتشال بنخرّج المستخدم.
@@ -306,7 +316,15 @@ class PosStore extends ChangeNotifier {
     cart.clear();
     notifyListeners();
     final a = auth;
-    if (a != null) unawaited(a.signOut());
+    if (a != null) unawaited(_signOut(a));
+  }
+
+  /// نلغي تسجيل الجهاز للإشعارات وإحنا لسه داخلين (محتاج الجلسة)، وبعدين نخرّج.
+  Future<void> _signOut(AuthService a) async {
+    try {
+      await syncPush(false);
+    } catch (_) {}
+    await a.signOut();
   }
 
   /// تفريغ السلة من غير تسجيل خروج (بعد استرجاع نسخة أو مسح البيانات المحلية).
