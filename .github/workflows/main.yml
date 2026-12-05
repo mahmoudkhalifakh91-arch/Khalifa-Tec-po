@@ -18,11 +18,6 @@ jobs:
       - run: flutter create . --platforms=android --org com.khalifatech --project-name khalifa_pos
       - run: sed -i 's/android:label="[^"]*"/android:label="Khalifa POS"/' android/app/src/main/AndroidManifest.xml
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-      - name: Firebase config (اختياري)
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json; fi
       - run: python3 scripts/android_notifications.py
       - run: flutter pub get
       # تأكيد إن النسخ المتوافقة هي اللي اتحلّت (يظهر في اللوج للمراجعة)
@@ -39,8 +34,23 @@ jobs:
             }
           }
           GRADLE
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-${{ env.FLUTTER_VERSION }}-
       # نسخة واحدة تشتغل على موبايلات 32 و 64 بت
-      - run: flutter build apk --release
+      # Maven Central ساعات بيرد 429 (Too Many Requests) فبنعيد المحاولة لحد 4 مرات
+      - name: Build APK (مع إعادة المحاولة)
+        run: |
+          for i in 1 2 3 4; do
+            flutter build apk --release && exit 0
+            echo "Build failed (attempt $i). Retrying in 60s..."
+            sleep 60
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with: { name: KhalifaPOS-Android, path: build/app/outputs/flutter-apk/app-release.apk }
 
@@ -51,11 +61,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
       - run: flutter create . --platforms=windows --org com.khalifatech --project-name khalifa_pos
-      # ويندوز مفيهوش Push، فبنشيل Firebase منه علشان الـ build أخف وأسرع
-      - run: |
-          sed -i '/firebase_/d' pubspec.yaml
-          cp lib/push_noop.dart lib/push_firebase.dart
-        shell: bash
       - run: flutter pub get
       - run: cp platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
         shell: bash
@@ -73,10 +78,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
       - run: flutter create . --platforms=web --project-name khalifa_pos
-      # الويب مفيهوش Push كمان
-      - run: |
-          sed -i '/firebase_/d' pubspec.yaml
-          cp lib/push_noop.dart lib/push_firebase.dart
       - run: flutter pub get
       - run: cp -r platform_assets/web/. web/
       - run: flutter build web --release --no-web-resources-cdn
