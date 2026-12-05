@@ -81,6 +81,12 @@ jobs:
       - run: flutter pub get
       - run: cp -r platform_assets/web/. web/
       - run: flutter build web --release --no-web-resources-cdn
-      - run: mkdir -p out/app && cp -r build/web/. out/app/ && cp scripts/start_pos.bat scripts/server.ps1 out/
+      # start_pos.bat و server.ps1 اختياريين: لو مش موجودين في scripts/ بنكمّل من غيرهم
+      - run: |
+          mkdir -p out/app
+          cp -r build/web/. out/app/
+          for f in scripts/start_pos.bat scripts/server.ps1; do
+            if [ -f "$f" ]; then cp "$f" out/; else echo "WARNING: $f not found, skipping"; fi
+          done
       - uses: actions/upload-artifact@v4
         with: { name: KhalifaPOS-PC32-Web, path: out }
