@@ -1,0 +1,113 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'config.dart';
+import 'core/login_email.dart';
+import 'core/models.dart';
+import 'core/pos_data.dart' show PosException;
+
+const _profileKey = 'khalifa_auth_profile_v1';
+
+/// تسجيل الدخول عن طريق Supabase Auth.
+/// الجلسة بتتحفظ على الجهاز، وبيانات المستخدم (الاسم والصلاحية) بتتخزن نسخة منها
+/// علشان التطبيق يفتح من غير نت. مصدر الصلاحيات الحقيقي هو السيرفر (RLS)،
+/// والنسخة المحلية للعرض بس.
+class AuthService {
+  AuthService._(this._prefs);
+  final SharedPreferences _prefs;
+
+  static Future<AuthService> init() async {
+    await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
+    return AuthService._(await SharedPreferences.getInstance());
+  }
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  AppUser _toUser(Map<String, dynamic> p) => AppUser(
+        id: 0,
+        username: p['username'] as String,
+        role: p['role'] == 'manager' ? roleManager : roleEmployee,
+        salt: '',
+        hash: '',
+      );
+
+  /// المستخدم المحفوظ من آخر دخول (من غير اتصال). null = لازم يسجل دخول.
+  AppUser? restoreUser() {
+    final session = _client.auth.currentSession;
+    final raw = _prefs.getString(_profileKey);
+    if (session == null || raw == null) return null;
+    try {
+      final p = jsonDecode(raw) as Map<String, dynamic>;
+      if (p['uid'] != session.user.id) return null;
+      return _toUser(p);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchProfile(String uid) =>
+      _client.from('profiles').select('username, role, active').eq('id', uid).single();
+
+  /// تسجيل دخول. بيرمي PosException برسالة عربي مفهومة.
+  Future<AppUser> signIn(String identifier, String password) async {
+    if (identifier.trim().isEmpty || password.isEmpty) {
+      throw PosException('ادخل اسم المستخدم وكلمة المرور');
+    }
+    try {
+      final res = await _client.auth.signInWithPassword(
+        email: loginEmail(identifier),
+        password: password,
+      );
+      final uid = res.user?.id;
+      if (uid == null) throw PosException('تعذّر تسجيل الدخول');
+      final p = await _fetchProfile(uid);
+      if (p['active'] != true) {
+        await signOut();
+        throw PosException('الحساب ده موقوف، كلم المدير');
+      }
+      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': uid}));
+      return _toUser(p);
+    } on PosException {
+      rethrow;
+    } on AuthException catch (e) {
+      final bad = e.statusCode == '400' || e.message.toLowerCase().contains('invalid');
+      throw PosException(bad ? 'بيانات الدخول غير صحيحة' : 'تعذّر تسجيل الدخول: ${e.message}');
+    } on PostgrestException {
+      await signOut();
+      throw PosException('الحساب مش مربوط بمحل، كلم المدير');
+    } catch (_) {
+      throw PosException('تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت');
+    }
+  }
+
+  /// مراجعة الحساب مع السيرفر (لو فيه نت). null = مفيش تغيير أو مفيش اتصال.
+  /// بيرجّع [revoked] = true لو الحساب اتوقف أو اتشال.
+  Future<({AppUser? user, bool revoked})> verify() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return (user: null, revoked: true);
+    try {
+      final p = await _fetchProfile(uid);
+      if (p['active'] != true) return (user: null, revoked: true);
+      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': uid}));
+      return (user: _toUser(p), revoked: false);
+    } on PostgrestException catch (e) {
+      // مفيش صف للمستخدم = اتشال من المحل
+      if (e.code == 'PGRST116') return (user: null, revoked: true);
+      return (user: null, revoked: false);
+    } catch (_) {
+      return (user: null, revoked: false); // مفيش نت: كمّل بالنسخة المحفوظة
+    }
+  }
+
+  Future<void> signOut() async {
+    await _prefs.remove(_profileKey);
+    try {
+      await _client.auth.signOut();
+    } catch (_) {
+      // مفيش نت: الجلسة المحلية اتمسحت، والسيرفر هيلغيها لما تنتهي.
+    }
+  }
+}

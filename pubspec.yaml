@@ -1,0 +1,42 @@
+name: khalifa_pos
+description: Khalifa Tech POS - نظام كاشير للمحلات
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.3.0
+  supabase_flutter: ^2.8.0
+  pdf: ^3.11.0
+  printing: ^5.13.0
+  crypto: ^3.0.3
+  file_selector: ^1.0.3
+  image: ^4.2.0
+  archive: any # بنقرا بيه ملفات xlsx (جاي مع image أصلاً)
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/products/
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-400.ttf
+          weight: 400
+        - asset: assets/fonts/Cairo-600.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-700.ttf
+          weight: 700
+        - asset: assets/fonts/Cairo-800.ttf
+          weight: 800
