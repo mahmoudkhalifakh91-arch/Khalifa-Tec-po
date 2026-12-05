@@ -21,6 +21,16 @@ jobs:
       - run: flutter pub get
       - run: cp -r platform_assets/android/. android/app/src/main/res/
       - run: flutter test
+      - name: Disable Android lint (crashes on JDK 17)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/no-lint.gradle <<'EOF'
+          allprojects {
+            tasks.configureEach { t ->
+              if (t.name.startsWith('lintVital')) { t.enabled = false }
+            }
+          }
+          EOF
       # نسخة واحدة تشتغل على موبايلات 32 و 64 بت
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
