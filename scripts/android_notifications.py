@@ -1,20 +1,48 @@
-"""بيظبط مشروع أندرويد (اللي بيعمله flutter create) علشان الإشعارات المجدولة."""
+"""بيظبط مشروع أندرويد (اللي بيعمله flutter create) علشان الإشعارات المجدولة وإشعارات Push (Firebase)."""
 import pathlib
+import re
 
 gradle = pathlib.Path('android/app/build.gradle.kts')
 assert gradle.exists(), 'android/app/build.gradle.kts not found'
-gradle.write_text(gradle.read_text() + """
-android {
-    compileOptions {
-        isCoreLibraryDesugaringEnabled = true
-    }
-}
+g = gradle.read_text()
 
-dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-}
-""")
+# 1) core library desugaring (مطلوب لـ flutter_local_notifications): جوه compileOptions الموجود أصلاً
+if 'isCoreLibraryDesugaringEnabled' not in g:
+    g2 = re.sub(r'(compileOptions\s*\{)', r'\1\n        isCoreLibraryDesugaringEnabled = true', g, count=1)
+    if g2 == g:  # مفيش compileOptions في القالب: نضيف بلوك جديد
+        g2 = g + '\nandroid {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }\n}\n'
+    g = g2
+if 'coreLibraryDesugaring(' not in g:
+    g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 
+# 2) مكتبات Firebase الجديدة محتاجة minSdk 24 على الأقل
+g2 = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 24)', g, count=1)
+if g2 == g and 'maxOf(flutter.minSdkVersion, 24)' not in g:
+    print('WARNING: minSdk line not found; set minSdk >= 24 manually if the build complains')
+g = g2
+
+# 3) plugin بتاع google-services بيتفعّل بس لو ملف google-services.json موجود (من GitHub Secret)
+if pathlib.Path('android/app/google-services.json').exists():
+    settings = pathlib.Path('android/settings.gradle.kts')
+    s = settings.read_text()
+    s2 = re.sub(r'(id\("com\.android\.application"\)[^\n]*apply false)',
+                r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false', s, count=1)
+    assert s2 != s, 'could not add google-services plugin to android/settings.gradle.kts'
+    settings.write_text(s2)
+    g2 = g.replace('id("dev.flutter.flutter-gradle-plugin")',
+                   'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")', 1)
+    assert g2 != g, 'could not add google-services plugin to android/app/build.gradle.kts'
+    g = g2
+    print('Firebase: google-services plugin enabled')
+else:
+    print('Firebase: google-services.json not found, push notifications disabled in this build')
+
+gradle.write_text(g)
+final = gradle.read_text()
+assert 'isCoreLibraryDesugaringEnabled = true' in final and 'coreLibraryDesugaring(' in final, 'desugaring was not applied'
+print('Gradle: desugaring enabled')
+
+# 4) صلاحيات وreceivers الإشعارات المجدولة
 manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
 xml = manifest.read_text()
 xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <application', 1)
@@ -30,29 +58,4 @@ receivers = f"""    <receiver android:exported="false" android:name="{pkg}.Sched
     </application>"""
 assert '</application>' in xml
 manifest.write_text(xml.replace('</application>', receivers, 1))
-
-# ---------- Firebase (إشعارات Push) ----------
-import re
-
-# مكتبات Firebase الجديدة محتاجة minSdk 24 على الأقل
-gradle_text = gradle.read_text()
-fixed = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 24)', gradle_text, count=1)
-if fixed == gradle_text and 'maxOf(flutter.minSdkVersion, 24)' not in gradle_text:
-    print('WARNING: minSdk line not found; set minSdk >= 24 manually if the build complains')
-gradle.write_text(fixed)
-
-# plugin بتاع google-services بيتفعّل بس لو ملف google-services.json موجود (من GitHub Secret)
-if pathlib.Path('android/app/google-services.json').exists():
-    settings = pathlib.Path('android/settings.gradle.kts')
-    s = settings.read_text()
-    s2 = re.sub(r'(id\("com\.android\.application"\)[^\n]*apply false)',
-                r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false', s, count=1)
-    assert s2 != s, 'could not add google-services plugin to android/settings.gradle.kts'
-    settings.write_text(s2)
-    g = gradle.read_text()
-    g2 = g.replace('id("dev.flutter.flutter-gradle-plugin")', 'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")', 1)
-    assert g2 != g, 'could not add google-services plugin to android/app/build.gradle.kts'
-    gradle.write_text(g2)
-    print('Firebase: google-services plugin enabled')
-else:
-    print('Firebase: google-services.json not found, push notifications disabled in this build')
+print('Manifest: notification receivers added')
