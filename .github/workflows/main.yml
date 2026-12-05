@@ -57,7 +57,10 @@ jobs:
       - run: flutter pub get
       - run: cp platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
         shell: bash
+      # VS الجديد بيرفض مكتبة الإشعارات لأنها بتستخدم coroutine قديمة، فبنسكّت التحذير ده
       - run: flutter build windows --release
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
       - uses: actions/upload-artifact@v4
         with: { name: KhalifaPOS-Windows-x64, path: build/windows/x64/runner/Release }
 
