@@ -14,7 +14,20 @@ service cloud.firestore {
     function isActiveManager() {
       return hasProfile() && me().active == true && me().role == 'manager';
     }
+    // مستخدم نشط في المحل ده
+    function inShop(shopId) {
+      return hasProfile() && me().active == true && me().shopId == shopId;
+    }
+    // مدير نشط في المحل ده
+    function managerOf(shopId) {
+      return inShop(shopId) && me().role == 'manager';
+    }
+    // التعديل مقصور على الحقول دي بس
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
 
+    // ===================== المستخدمين (زي ما هو) =====================
     // users/{uid}: username, role ('manager' | 'employee'), active (bool), shopId (string)
     match /users/{uid} {
       // كل مستخدم يقرا صفه (علشان يعرف لو اتوقف)، والمدير يقرا مستخدمين محله بس
@@ -36,6 +49,116 @@ service cloud.firestore {
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'role']);
 
       allow delete: if false;
+    }
+
+    // ===================== بيانات المحل =====================
+    // كل حاجة تحت shops/{shopId}. مفيش حذف حقيقي في أي مكان (الحذف علامة deleted).
+    match /shops/{shopId} {
+
+      // الأصناف: الكل يقرا. المدير يعدّل أي حاجة، والموظف يعدّل المخزون بس (بيع/مرتجع).
+      match /products/{id} {
+        allow read: if inShop(shopId);
+        allow create: if managerOf(shopId);
+        allow update: if managerOf(shopId)
+                      || (inShop(shopId) && onlyChanges(['stock', 'updatedAt']));
+        allow delete: if false;
+      }
+
+      // العملاء: الموظف يضيف عميل جديد، والمدير بس يعدّل.
+      match /customers/{id} {
+        allow read, create: if inShop(shopId);
+        allow update: if managerOf(shopId);
+        allow delete: if false;
+      }
+
+      // الفواتير: رقم الفاتورة هو اسم المستند، والكاشير بيسجّل نفسه. التعديل والإلغاء للمدير.
+      // (create بيفشل لو الفاتورة موجودة، فمفيش حد يكتب فوق فاتورة)
+      match /sales/{number} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId)
+                      && request.resource.data.number == number
+                      && request.resource.data.cashierUid == request.auth.uid
+                      && request.resource.data.items is list
+                      && request.resource.data.items.size() > 0
+                      && request.resource.data.items.size() <= 200;
+        allow update: if managerOf(shopId);
+        allow delete: if false;
+      }
+
+      // تحصيلات العملاء والمصروفات والمرتجعات: الكل يسجّل، المدير بس يعدّل/يلغي.
+      match /payments/{id} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow update: if managerOf(shopId);
+        allow delete: if false;
+      }
+      match /expenses/{id} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow update: if managerOf(shopId);
+        allow delete: if false;
+      }
+      match /returns/{id} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow update: if managerOf(shopId);
+        allow delete: if false;
+      }
+
+      // الورديات: الموظف يشوف ورديته، والمدير يشوف الكل.
+      match /shifts/{id} {
+        allow read: if managerOf(shopId)
+                    || (inShop(shopId) && resource.data.cashierUid == request.auth.uid);
+        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      // سجل النشاط: الكل يكتب، المدير بس يقرا.
+      match /logs/{id} {
+        allow read: if managerOf(shopId);
+        allow create: if inShop(shopId) && request.resource.data.cashierUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      // الموردين والمشتريات ودفعات الموردين: للمدير بس (قراءة وكتابة).
+      match /suppliers/{id} {
+        allow read, create, update: if managerOf(shopId);
+        allow delete: if false;
+      }
+      match /purchases/{id} {
+        allow read, create, update: if managerOf(shopId);
+        allow delete: if false;
+      }
+      match /supplierPayments/{id} {
+        allow read, create, update: if managerOf(shopId);
+        allow delete: if false;
+      }
+
+      // ملخص اليوم (إجماليات بتتحدث بـ increment مع كل عملية).
+      // الموظف يكتب فيه من غير ما يقراه (فيه التكلفة والربح)، والمدير يقرا.
+      match /summaries/{day} {
+        allow read: if managerOf(shopId);
+        allow create, update: if inShop(shopId)
+          && request.resource.data.keys().hasOnly(
+               ['day', 'invoices', 'sales', 'collected', 'credit', 'discount', 'cost',
+                'refunds', 'expenses', 'purchases', 'byProduct', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // عدّاد التغييرات: الأجهزة بتسأل عليه كل شوية (قراءة واحدة) علشان تعرف لو فيه جديد.
+      match /meta/sync {
+        allow read: if inShop(shopId);
+        allow create, update: if inShop(shopId)
+                      && request.resource.data.keys().hasOnly(['rev', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // إعدادات المحل (الاسم، نص الشكر، التنبيهات).
+      match /settings/main {
+        allow read: if inShop(shopId);
+        allow create, update: if managerOf(shopId);
+        allow delete: if false;
+      }
     }
 
     match /{document=**} {
