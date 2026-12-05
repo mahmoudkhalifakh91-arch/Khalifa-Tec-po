@@ -1,0 +1,55 @@
+name: Build POS
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=android --org com.khalifatech --project-name khalifa_pos
+      - run: sed -i 's/android:label="[^"]*"/android:label="Khalifa POS"/' android/app/src/main/AndroidManifest.xml
+      - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - run: cp -r platform_assets/android/. android/app/src/main/res/
+      - run: flutter test
+      # نسخة واحدة تشتغل على موبايلات 32 و 64 بت
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with: { name: KhalifaPOS-Android, path: build/app/outputs/flutter-apk/app-release.apk }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=windows --org com.khalifatech --project-name khalifa_pos
+      - run: flutter pub get
+      - run: cp platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
+        shell: bash
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with: { name: KhalifaPOS-Windows-x64, path: build/windows/x64/runner/Release }
+
+  web32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
+      - run: flutter create . --platforms=web --project-name khalifa_pos
+      - run: flutter pub get
+      - run: cp -r platform_assets/web/. web/
+      - run: flutter build web --release --no-web-resources-cdn
+      - run: mkdir -p out/app && cp -r build/web/. out/app/ && cp scripts/start_pos.bat scripts/server.ps1 out/
+      - uses: actions/upload-artifact@v4
+        with: { name: KhalifaPOS-PC32-Web, path: out }
