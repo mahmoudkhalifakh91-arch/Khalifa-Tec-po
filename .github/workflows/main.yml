@@ -18,6 +18,12 @@ jobs:
       - run: flutter create . --platforms=android --org com.khalifatech --project-name khalifa_pos
       - run: sed -i 's/android:label="[^"]*"/android:label="Khalifa POS"/' android/app/src/main/AndroidManifest.xml
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+      - name: Firebase config (اختياري)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json; fi
+      - run: python3 scripts/android_notifications.py
       - run: flutter pub get
       - run: cp -r platform_assets/android/. android/app/src/main/res/
       - run: flutter test
@@ -43,6 +49,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
       - run: flutter create . --platforms=windows --org com.khalifatech --project-name khalifa_pos
+      # ويندوز مفيهوش Push، فبنشيل Firebase منه علشان الـ build أخف وأسرع
+      - run: |
+          sed -i '/firebase_/d' pubspec.yaml
+          cp lib/push_noop.dart lib/push_firebase.dart
+        shell: bash
       - run: flutter pub get
       - run: cp platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
         shell: bash
@@ -57,6 +68,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
       - run: flutter create . --platforms=web --project-name khalifa_pos
+      # الويب مفيهوش Push كمان
+      - run: |
+          sed -i '/firebase_/d' pubspec.yaml
+          cp lib/push_noop.dart lib/push_firebase.dart
       - run: flutter pub get
       - run: cp -r platform_assets/web/. web/
       - run: flutter build web --release --no-web-resources-cdn
