@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -19,9 +20,51 @@ class AuthService {
   AuthService._(this._prefs);
   final SharedPreferences _prefs;
 
+  /// true بعد التأكد من كود الاسترجاع، فتظهر شاشة كلمة المرور الجديدة.
+  final recovering = ValueNotifier<bool>(false);
+
   static Future<AuthService> init() async {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
     return AuthService._(await SharedPreferences.getInstance());
+  }
+
+  /// إرسال كود استرجاع كلمة المرور (للحسابات اللي بإيميل حقيقي بس).
+  Future<void> sendResetCode(String identifier) async {
+    final email = identifier.trim();
+    if (!email.contains('@') || email.toLowerCase().endsWith('@$employeeEmailDomain')) {
+      throw PosException('اكتب إيميلك الأول. لو بتدخل باسم مستخدم، كلم المدير');
+    }
+    try {
+      await _client.auth.resetPasswordForEmail(email);
+    } on AuthException catch (e) {
+      throw PosException('تعذّر إرسال الكود: ${e.message}');
+    } catch (_) {
+      throw PosException('تعذّر الاتصال بالإنترنت');
+    }
+  }
+
+  Future<void> verifyResetCode(String identifier, String code) async {
+    try {
+      await _client.auth.verifyOTP(
+        email: identifier.trim(),
+        token: code.trim(),
+        type: OtpType.recovery,
+      );
+    } on AuthException {
+      throw PosException('الكود غلط أو انتهت صلاحيته');
+    } catch (_) {
+      throw PosException('تعذّر الاتصال بالإنترنت');
+    }
+  }
+
+  Future<void> updatePassword(String password) async {
+    try {
+      await _client.auth.updateUser(UserAttributes(password: password));
+    } on AuthException catch (e) {
+      throw PosException('تعذّر تغيير كلمة المرور: ${e.message}');
+    } catch (_) {
+      throw PosException('تعذّر الاتصال بالإنترنت');
+    }
   }
 
   SupabaseClient get _client => Supabase.instance.client;

@@ -36,6 +36,52 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _forgot() async {
+    if (_busy) return;
+    final auth = widget.store.auth;
+    if (auth == null) {
+      toast(context, 'خدمة تسجيل الدخول غير متاحة', error: true);
+      return;
+    }
+    final email = _name.text;
+    setState(() => _busy = true);
+    try {
+      await auth.sendResetCode(email);
+      if (!mounted) return;
+      final code = TextEditingController();
+      final verified = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialog) => AlertDialog(
+          title: const Text('اكتب الكود اللي وصلك على الإيميل'),
+          content: field(code, 'الكود', number: true),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                try {
+                  await auth.verifyResetCode(email, code.text);
+                  if (dialog.mounted) Navigator.pop(dialog, true);
+                } on PosException catch (e) {
+                  if (dialog.mounted) toast(dialog, e.message, error: true);
+                }
+              },
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      );
+      if (verified == true) auth.recovering.value = true;
+    } on PosException catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -87,6 +133,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                         child: CircularProgressIndicator(strokeWidth: 2),
                                       )
                                     : const Text('تسجيل الدخول'),
+                              ),
+                              TextButton(
+                                onPressed: _busy ? null : _forgot,
+                                child: const Text('نسيت كلمة المرور؟'),
                               ),
                             ],
                           ),
