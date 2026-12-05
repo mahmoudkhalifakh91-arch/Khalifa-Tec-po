@@ -110,6 +110,7 @@ class AuthService {
       }
       var code = RegExp(r'[A-Z][A-Z0-9_]+').firstMatch(msg)?.group(0) ?? 'HTTP_${r.statusCode}';
       if (msg.contains('API key')) code = 'API_KEY_INVALID';
+      if (msg.contains('blocked') || msg.contains('referer')) code = 'KEY_RESTRICTED';
       throw _FbError(code, r.statusCode);
     }
     return body;
@@ -467,6 +468,8 @@ class AuthService {
           throw PosException('فعّل Email/Password من Firebase > Authentication');
         case 'API_KEY_INVALID':
           throw PosException('مفتاح Firebase غلط في lib/config.dart');
+        case 'KEY_RESTRICTED':
+          throw PosException('مفتاح Firebase مقيّد. استخدم Web API Key بدون قيود تطبيقات');
         case 'HTTP_403':
           throw PosException('الحساب مش مربوط بمحل، كلم المدير');
         default:
