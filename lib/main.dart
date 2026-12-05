@@ -4,7 +4,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'auth.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
-import 'screens/new_password_screen.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -36,9 +35,8 @@ class PosApp extends StatelessWidget {
           supportedLocales: const [Locale('ar', 'EG')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: ListenableBuilder(
-            listenable: Listenable.merge([store, store.auth?.recovering]),
+            listenable: store,
             builder: (_, __) {
-              if (store.auth?.recovering.value ?? false) return NewPasswordScreen(store: store);
               return store.user == null ? LoginScreen(store: store) : HomeScreen(store: store);
             },
           ),

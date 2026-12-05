@@ -52,7 +52,7 @@ class AlertEngine {
   Future<void> _persist() =>
       _prefs.setString(_alertKey, jsonEncode({'maxSent': _maxSent.toList(), 'minSent': _minSent.toList(), 'lastMinDay': _lastMinDay}));
 
-  // ---------- Push لباقي أجهزة المدير (عن طريق Supabase + Firebase) ----------
+  // ---------- Push لباقي أجهزة المدير (متوقف على الخطة المجانية Spark) ----------
   // بتتبعت مرة واحدة بس لما الصنف يعدّي الحد (مش كل بيعة)، علشان استهلاك الباقة المجانية يفضل صفر تقريباً.
   // أول مرة بنسجّل الوضع الحالي من غير ما نبعت، فمفيش سيل إشعارات وقت التفعيل.
   final Set<int> _rMax = {}, _rMin = {};

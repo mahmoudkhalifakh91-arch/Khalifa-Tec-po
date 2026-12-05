@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function hasProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isActiveManager() {
+      return hasProfile() && me().active == true && me().role == 'manager';
+    }
+
+    // users/{uid}: username, role ('manager' | 'employee'), active (bool), shopId (string)
+    match /users/{uid} {
+      // كل مستخدم يقرا صفه (علشان يعرف لو اتوقف)، والمدير يقرا مستخدمين محله بس
+      allow get: if signedIn() && (request.auth.uid == uid
+                    || (isActiveManager() && resource.data.shopId == me().shopId));
+      allow list: if isActiveManager() && resource.data.shopId == me().shopId;
+
+      // المدير بس يضيف مستخدم في محله
+      allow create: if isActiveManager()
+                    && request.resource.data.keys().hasOnly(['username', 'role', 'active', 'shopId'])
+                    && request.resource.data.shopId == me().shopId
+                    && request.resource.data.role in ['manager', 'employee']
+                    && request.resource.data.active == true;
+
+      // المدير بس يوقف/يفعّل (أو يغيّر الدور) لمستخدم تاني في محله
+      allow update: if isActiveManager()
+                    && request.auth.uid != uid
+                    && resource.data.shopId == me().shopId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'role']);
+
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

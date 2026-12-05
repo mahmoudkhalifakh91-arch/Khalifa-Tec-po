@@ -1,4 +1,4 @@
-"""بيظبط مشروع أندرويد (اللي بيعمله flutter create) علشان الإشعارات المجدولة وإشعارات Push (Firebase)."""
+"""بيظبط مشروع أندرويد (اللي بيعمله flutter create) علشان الإشعارات المجدولة المحلية."""
 import pathlib
 import re
 
@@ -15,27 +15,11 @@ if 'isCoreLibraryDesugaringEnabled' not in g:
 if 'coreLibraryDesugaring(' not in g:
     g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 
-# 2) مكتبات Firebase الجديدة محتاجة minSdk 24 على الأقل
+# 2) minSdk 24 على الأقل (أندرويد 7+)
 g2 = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 24)', g, count=1)
 if g2 == g and 'maxOf(flutter.minSdkVersion, 24)' not in g:
     print('WARNING: minSdk line not found; set minSdk >= 24 manually if the build complains')
 g = g2
-
-# 3) plugin بتاع google-services بيتفعّل بس لو ملف google-services.json موجود (من GitHub Secret)
-if pathlib.Path('android/app/google-services.json').exists():
-    settings = pathlib.Path('android/settings.gradle.kts')
-    s = settings.read_text()
-    s2 = re.sub(r'(id\("com\.android\.application"\)[^\n]*apply false)',
-                r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false', s, count=1)
-    assert s2 != s, 'could not add google-services plugin to android/settings.gradle.kts'
-    settings.write_text(s2)
-    g2 = g.replace('id("dev.flutter.flutter-gradle-plugin")',
-                   'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")', 1)
-    assert g2 != g, 'could not add google-services plugin to android/app/build.gradle.kts'
-    g = g2
-    print('Firebase: google-services plugin enabled')
-else:
-    print('Firebase: google-services.json not found, push notifications disabled in this build')
 
 gradle.write_text(g)
 final = gradle.read_text()

@@ -1,5 +1,9 @@
-/// إعدادات الربط بـ Supabase.
-/// المفتاح هنا هو الـ publishable (العام) وآمن يتحط في التطبيق، لأن الحماية الفعلية
-/// بتتم من سياسات الـ RLS في قاعدة البيانات. ممنوع تحط هنا أبداً مفتاح service_role أو secret.
-const supabaseUrl = 'https://xlhgispyetfrskcxqfbm.supabase.co';
-const supabasePublishableKey = 'sb_publishable_2xddufbKFCPo1Hlav-GNqA_bFd55evN';
+/// إعدادات Firebase (تسجيل الدخول + المستخدمين). الاتنين دول معرّفات عامة وآمن يتحطوا في التطبيق،
+/// والحماية الفعلية من قواعد Firestore (ملف firebase/firestore.rules).
+/// خدهم من: Firebase Console > Project settings > General (Project ID و Web API Key).
+const firebaseProjectId = 'PUT_PROJECT_ID_HERE';
+const firebaseApiKey = 'PUT_WEB_API_KEY_HERE';
+
+/// الدخول بإيميل (المدير) أو باسم مستخدم (الموظفين).
+/// اسم المستخدم بيتحول لإيميل داخلي ثابت، والموظف مش بيشوفه ولا بيحتاج إيميل حقيقي.
+const employeeEmailDomain = 'pos.khalifa.local';

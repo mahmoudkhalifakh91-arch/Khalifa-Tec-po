@@ -352,7 +352,7 @@ class _UserDialogState extends State<_UserDialog> {
   }
 }
 
-/// إدارة المستخدمين على السيرفر (Supabase). محتاجة نت.
+/// إدارة المستخدمين على السيرفر (Firebase). محتاجة نت.
 class ServerUsersScreen extends StatefulWidget {
   const ServerUsersScreen({super.key, required this.store});
   final PosStore store;
@@ -441,23 +441,6 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
     );
   }
 
-  Future<void> _password(Map<String, dynamic> u) async {
-    final pass = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text('كلمة مرور جديدة لـ ${u['username']}'),
-        content: field(pass, 'كلمة المرور (6 على الأقل)', password: true),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('حفظ')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await _run({'action': 'password', 'id': u['id'], 'password': pass.text}, 'تم تغيير كلمة المرور');
-  }
-
   @override
   Widget build(BuildContext context) {
     final myId = widget.store.auth?.currentUid;
@@ -487,11 +470,12 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  IconButton(
-                    tooltip: 'تغيير كلمة المرور',
-                    icon: const Icon(Icons.key, color: Colors.orange),
-                    onPressed: () => _password(u),
-                  ),
+                  if (u['id'] == myId)
+                    IconButton(
+                      tooltip: 'تغيير كلمة المرور',
+                      icon: const Icon(Icons.key, color: Colors.orange),
+                      onPressed: () => changeMyPasswordDialog(context, widget.store),
+                    ),
                   if (u['id'] != myId)
                     Switch(
                       value: u['active'] == true,
@@ -504,7 +488,54 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
               ),
             ),
           ),
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text(
+            'ملحوظة: كل مستخدم بيغيّر كلمة مروره بنفسه من الإعدادات. لو موظف نسيها، أوقف حسابه واعمل له حساب جديد باسم تاني.',
+            style: TextStyle(color: Colors.grey),
+          ),
+        ),
       ],
     );
+  }
+}
+
+/// تغيير كلمة مرور المستخدم الحالي (بتطلب كلمة المرور الحالية).
+Future<void> changeMyPasswordDialog(BuildContext context, PosStore store) async {
+  final auth = store.auth;
+  if (auth == null) return;
+  final current = TextEditingController();
+  final next = TextEditingController();
+  final again = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('تغيير كلمة المرور'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            field(current, 'كلمة المرور الحالية', password: true),
+            field(next, 'كلمة المرور الجديدة (6 على الأقل)', password: true),
+            field(again, 'تأكيد كلمة المرور الجديدة', password: true),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('حفظ')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  if (next.text != again.text) {
+    toast(context, 'كلمتين المرور مش زي بعض', error: true);
+    return;
+  }
+  try {
+    await auth.changeMyPassword(current.text, next.text);
+    if (context.mounted) toast(context, 'تم تغيير كلمة المرور');
+  } on PosException catch (e) {
+    if (context.mounted) toast(context, e.message, error: true);
   }
 }

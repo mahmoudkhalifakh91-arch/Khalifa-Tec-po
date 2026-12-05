@@ -1,9 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
 import 'core/login_email.dart';
@@ -11,87 +9,398 @@ import 'core/models.dart';
 import 'core/pos_data.dart' show PosException;
 
 const _profileKey = 'khalifa_auth_profile_v1';
+const _sessionKey = 'khalifa_fb_session_v1';
+const _timeout = Duration(seconds: 20);
+const _fs = 'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/(default)/documents';
 
-/// تسجيل الدخول عن طريق Supabase Auth.
-/// الجلسة بتتحفظ على الجهاز، وبيانات المستخدم (الاسم والصلاحية) بتتخزن نسخة منها
-/// علشان التطبيق يفتح من غير نت. مصدر الصلاحيات الحقيقي هو السيرفر (RLS)،
-/// والنسخة المحلية للعرض بس.
-class AuthService {
-  AuthService._(this._prefs);
-  final SharedPreferences _prefs;
+/// خطأ راجع من Firebase (كود زي EMAIL_EXISTS أو حالة HTTP).
+class _FbError implements Exception {
+  _FbError(this.code, this.status);
+  final String code;
+  final int status;
+}
 
-  /// true بعد التأكد من كود الاسترجاع، فتظهر شاشة كلمة المرور الجديدة.
-  final recovering = ValueNotifier<bool>(false);
+/// مفيش اتصال بالإنترنت.
+class _Offline implements Exception {
+  const _Offline();
+}
 
-  static Future<AuthService> init() async {
-    await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
-    return AuthService._(await SharedPreferences.getInstance());
+/// مفيش جلسة صالحة (اتشالت أو الحساب اتقفل من Firebase).
+class _NoSession implements Exception {
+  const _NoSession();
+}
+
+class _Session {
+  _Session(this.uid, this.email, this.idToken, this.refreshToken, this.expiresAt);
+  final String uid, email, idToken, refreshToken;
+  final DateTime expiresAt;
+
+  Map<String, dynamic> toJson() => {
+        'uid': uid,
+        'email': email,
+        'idToken': idToken,
+        'refreshToken': refreshToken,
+        'expiresAt': expiresAt.millisecondsSinceEpoch,
+      };
+
+  static _Session? decode(String? raw) {
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return _Session(
+        m['uid'] as String,
+        m['email'] as String,
+        m['idToken'] as String,
+        m['refreshToken'] as String,
+        DateTime.fromMillisecondsSinceEpoch(m['expiresAt'] as int),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// إرسال كود استرجاع كلمة المرور (للحسابات اللي بإيميل حقيقي بس).
+  /// من رد signIn / signUp / update بتاع Firebase Auth.
+  static _Session fromAuth(Map<String, dynamic> r, String email) => _Session(
+        '${r['localId']}',
+        email,
+        '${r['idToken']}',
+        '${r['refreshToken']}',
+        DateTime.now().add(Duration(seconds: int.tryParse('${r['expiresIn']}') ?? 3600)),
+      );
+}
+
+/// تسجيل الدخول عن طريق Firebase Authentication، وبيانات المستخدم (الاسم والصلاحية والمحل)
+/// في Firestore (مجموعة users). بنكلم Firebase بواجهة REST العادية، فنفس الكود شغال على
+/// أندرويد وويندوز والويب من غير مكتبات Firebase الثقيلة.
+/// الجلسة بتتحفظ على الجهاز، ونسخة من بيانات المستخدم علشان التطبيق يفتح من غير نت.
+/// مصدر الصلاحيات الحقيقي هو Firestore (قواعد firebase/firestore.rules)، والنسخة المحلية للعرض بس.
+class AuthService {
+  AuthService._(this._prefs, this._session);
+  final SharedPreferences _prefs;
+  _Session? _session;
+
+  static Future<AuthService> init() async {
+    if (firebaseApiKey.startsWith('PUT_') || firebaseProjectId.startsWith('PUT_')) {
+      throw StateError('Firebase config missing in lib/config.dart');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    return AuthService._(prefs, _Session.decode(prefs.getString(_sessionKey)));
+  }
+
+  // ---------- طبقة الشبكة ----------
+
+  Future<Object?> _call(Future<http.Response> Function() request) async {
+    final http.Response r;
+    try {
+      r = await request().timeout(_timeout);
+    } catch (_) {
+      throw const _Offline();
+    }
+    Object? body;
+    try {
+      body = jsonDecode(utf8.decode(r.bodyBytes));
+    } catch (_) {
+      body = null;
+    }
+    if (r.statusCode >= 400) {
+      var msg = '';
+      if (body is Map && body['error'] is Map) {
+        final e = body['error'] as Map;
+        msg = '${e['message'] ?? e['status'] ?? ''}';
+      }
+      var code = RegExp(r'[A-Z][A-Z0-9_]+').firstMatch(msg)?.group(0) ?? 'HTTP_${r.statusCode}';
+      if (msg.contains('API key')) code = 'API_KEY_INVALID';
+      throw _FbError(code, r.statusCode);
+    }
+    return body;
+  }
+
+  Map<String, String> _json([String? token]) => {
+        'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      };
+
+  Future<Map<String, dynamic>> _auth(String method, Map<String, dynamic> body) async {
+    final uri = Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:$method?key=$firebaseApiKey');
+    final r = await _call(() => http.post(uri, headers: _json(), body: jsonEncode(body)));
+    return (r as Map).cast<String, dynamic>();
+  }
+
+  Future<void> _saveSession(_Session? s) async {
+    _session = s;
+    if (s == null) {
+      await _prefs.remove(_sessionKey);
+    } else {
+      await _prefs.setString(_sessionKey, jsonEncode(s.toJson()));
+    }
+  }
+
+  /// توكن صالح (بيتجدد لوحده قبل ما ينتهي). بيرمي _NoSession لو الحساب اتقفل أو اتشال.
+  Future<String> _token() async {
+    final s = _session;
+    if (s == null) throw const _NoSession();
+    if (s.expiresAt.isAfter(DateTime.now().add(const Duration(minutes: 1)))) return s.idToken;
+    try {
+      final uri = Uri.parse('https://securetoken.googleapis.com/v1/token?key=$firebaseApiKey');
+      final r = (await _call(() => http.post(uri, body: {
+            'grant_type': 'refresh_token',
+            'refresh_token': s.refreshToken,
+          })) as Map)
+          .cast<String, dynamic>();
+      final next = _Session(
+        s.uid,
+        s.email,
+        '${r['id_token']}',
+        '${r['refresh_token'] ?? s.refreshToken}',
+        DateTime.now().add(Duration(seconds: int.tryParse('${r['expires_in']}') ?? 3600)),
+      );
+      await _saveSession(next);
+      return next.idToken;
+    } on _FbError catch (e) {
+      if (e.status == 400 || e.status == 401) {
+        await _saveSession(null);
+        throw const _NoSession();
+      }
+      rethrow;
+    }
+  }
+
+  // ---------- بيانات المستخدم (Firestore) ----------
+
+  Map<String, dynamic> _readDoc(Map doc) {
+    final f = (doc['fields'] as Map?) ?? const {};
+    String str(String k) => '${(f[k] as Map?)?['stringValue'] ?? ''}';
+    return {
+      'id': '${doc['name']}'.split('/').last,
+      'username': str('username'),
+      'role': str('role'),
+      'active': (f['active'] as Map?)?['booleanValue'] == true,
+      'shopId': str('shopId'),
+    };
+  }
+
+  /// null = مفيش صف للمستخدم (مش مربوط بمحل).
+  Future<Map<String, dynamic>?> _fetchProfile() async {
+    final uid = _session?.uid;
+    if (uid == null) throw const _NoSession();
+    final token = await _token();
+    try {
+      final r = await _call(() => http.get(Uri.parse('$_fs/users/$uid'), headers: _json(token)));
+      return _readDoc(r as Map);
+    } on _FbError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<String> _shopId() async {
+    final raw = _prefs.getString(_profileKey);
+    if (raw != null) {
+      try {
+        final s = (jsonDecode(raw) as Map<String, dynamic>)['shopId'];
+        if (s is String && s.isNotEmpty) return s;
+      } catch (_) {}
+    }
+    final p = await _fetchProfile();
+    final s = p?['shopId'];
+    if (s is String && s.isNotEmpty) return s;
+    throw PosException('الحساب مش مربوط بمحل، كلم المدير');
+  }
+
+  /// معرّف المستخدم الحالي على السيرفر.
+  String? get currentUid => _session?.uid;
+
+  /// مستخدمين المحل (القواعد بترجّع محلك بس، والمدير بس هو اللي يقدر).
+  Future<List<Map<String, dynamic>>> listUsers() async {
+    try {
+      final shop = await _shopId();
+      final token = await _token();
+      final query = {
+        'structuredQuery': {
+          'from': [
+            {'collectionId': 'users'}
+          ],
+          'where': {
+            'fieldFilter': {
+              'field': {'fieldPath': 'shopId'},
+              'op': 'EQUAL',
+              'value': {'stringValue': shop},
+            },
+          },
+        },
+      };
+      final r = await _call(() => http.post(Uri.parse('$_fs:runQuery'), headers: _json(token), body: jsonEncode(query)));
+      final rows = <Map<String, dynamic>>[];
+      for (final e in (r as List)) {
+        final doc = (e as Map)['document'];
+        if (doc is Map) rows.add(_readDoc(doc));
+      }
+      rows.sort((a, b) => '${a['username']}'.compareTo('${b['username']}'));
+      return rows;
+    } on PosException {
+      rethrow;
+    } catch (_) {
+      throw PosException('تعذّر تحميل المستخدمين، راجع النت');
+    }
+  }
+
+  /// إضافة مستخدم / إيقاف وتفعيل. (تغيير كلمة مرور موظف آخر مش متاح في الخطة المجانية.)
+  Future<void> manageUser(Map<String, dynamic> body) async {
+    try {
+      switch (body['action']) {
+        case 'create':
+          return await _createUser(body);
+        case 'active':
+          return await _setActive('${body['id']}', body['active'] == true);
+        default:
+          throw PosException('عملية غير معروفة');
+      }
+    } on PosException {
+      rethrow;
+    } on _Offline {
+      throw PosException('تعذّر الاتصال بالإنترنت');
+    } on _NoSession {
+      throw PosException('سجل دخول الأول');
+    } on _FbError catch (e) {
+      if (e.status == 403) throw PosException('المدير بس يقدر يدير المستخدمين');
+      throw PosException('تعذّر تنفيذ العملية (${e.code})');
+    }
+  }
+
+  PosException _signUpError(String code) {
+    switch (code) {
+      case 'EMAIL_EXISTS':
+        return PosException('اسم المستخدم مستخدم قبل كده');
+      case 'WEAK_PASSWORD':
+        return PosException('كلمة المرور 6 حروف على الأقل');
+      case 'OPERATION_NOT_ALLOWED':
+        return PosException('فعّل Email/Password من Firebase > Authentication');
+      case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+        return PosException('محاولات كتير، جرّب بعد شوية');
+      default:
+        return PosException('تعذّر إنشاء الحساب ($code)');
+    }
+  }
+
+  Future<void> _createUser(Map<String, dynamic> body) async {
+    final username = '${body['username'] ?? ''}'.trim().toLowerCase();
+    final password = '${body['password'] ?? ''}';
+    if (!RegExp(r'^[a-z0-9][a-z0-9_-]{2,29}$').hasMatch(username)) {
+      throw PosException('اسم المستخدم 3 حروف إنجليزي أو أرقام على الأقل، من غير مسافات');
+    }
+    if (password.length < 6) throw PosException('كلمة المرور 6 حروف على الأقل');
+    final role = body['role'] == 'manager' ? 'manager' : 'employee';
+    final shop = await _shopId();
+    final managerToken = await _token();
+
+    // 1) حساب الدخول (من غير ما يأثر على جلسة المدير)
+    final Map<String, dynamic> created;
+    try {
+      created = await _auth('signUp', {
+        'email': '$username@$employeeEmailDomain',
+        'password': password,
+        'returnSecureToken': true,
+      });
+    } on _FbError catch (e) {
+      throw _signUpError(e.code);
+    }
+    final newUid = '${created['localId']}';
+
+    // 2) صف المستخدم في Firestore بصلاحية المدير. لو فشل نمسح الحساب علشان ميفضلش حساب يتيم.
+    final doc = {
+      'fields': {
+        'username': {'stringValue': username},
+        'role': {'stringValue': role},
+        'active': {'booleanValue': true},
+        'shopId': {'stringValue': shop},
+      },
+    };
+    try {
+      await _call(() => http.patch(Uri.parse('$_fs/users/$newUid'), headers: _json(managerToken), body: jsonEncode(doc)));
+    } catch (_) {
+      try {
+        await _auth('delete', {'idToken': created['idToken']});
+      } catch (_) {}
+      throw PosException('تعذّر ربط الحساب بالمحل');
+    }
+  }
+
+  Future<void> _setActive(String id, bool active) async {
+    if (id == currentUid) throw PosException('مينفعش توقف حسابك');
+    final token = await _token();
+    final uri = Uri.parse('$_fs/users/$id?updateMask.fieldPaths=active');
+    final doc = {
+      'fields': {
+        'active': {'booleanValue': active},
+      },
+    };
+    try {
+      await _call(() => http.patch(uri, headers: _json(token), body: jsonEncode(doc)));
+    } on _FbError catch (e) {
+      if (e.status == 403 || e.status == 404) throw PosException('تعذّر تغيير حالة الحساب');
+      rethrow;
+    }
+  }
+
+  // ---------- كلمة المرور ----------
+
+  /// إرسال رابط استرجاع كلمة المرور على الإيميل (للحسابات اللي بإيميل حقيقي بس).
   Future<void> sendResetCode(String identifier) async {
     final email = identifier.trim();
     if (!email.contains('@') || email.toLowerCase().endsWith('@$employeeEmailDomain')) {
       throw PosException('اكتب إيميلك الأول. لو بتدخل باسم مستخدم، كلم المدير');
     }
     try {
-      await _client.auth.resetPasswordForEmail(email);
-    } on AuthException catch (e) {
-      throw PosException('تعذّر إرسال الكود: ${e.message}');
-    } catch (_) {
+      await _auth('sendOobCode', {'requestType': 'PASSWORD_RESET', 'email': email});
+    } on _FbError catch (e) {
+      switch (e.code) {
+        case 'EMAIL_NOT_FOUND':
+          throw PosException('الإيميل ده مش مسجل');
+        case 'INVALID_EMAIL':
+          throw PosException('الإيميل مكتوب غلط');
+        case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+          throw PosException('محاولات كتير، جرّب بعد شوية');
+        default:
+          throw PosException('تعذّر إرسال الرابط (${e.code})');
+      }
+    } on _Offline {
       throw PosException('تعذّر الاتصال بالإنترنت');
     }
   }
 
-  Future<void> verifyResetCode(String identifier, String code) async {
+  /// تغيير كلمة مرور المستخدم الحالي (لازم كلمة المرور الحالية).
+  Future<void> changeMyPassword(String current, String next) async {
+    if (next.length < 6) throw PosException('كلمة المرور الجديدة 6 حروف على الأقل');
+    final s = _session;
+    if (s == null) throw PosException('سجل دخول الأول');
     try {
-      await _client.auth.verifyOTP(
-        email: identifier.trim(),
-        token: code.trim(),
-        type: OtpType.recovery,
-      );
-    } on AuthException {
-      throw PosException('الكود غلط أو انتهت صلاحيته');
-    } catch (_) {
+      final fresh = await _auth('signInWithPassword', {
+        'email': s.email,
+        'password': current,
+        'returnSecureToken': true,
+      });
+      final r = await _auth('update', {
+        'idToken': fresh['idToken'],
+        'password': next,
+        'returnSecureToken': true,
+      });
+      await _saveSession(_Session.fromAuth({...r, 'localId': r['localId'] ?? s.uid}, s.email));
+    } on _FbError catch (e) {
+      switch (e.code) {
+        case 'INVALID_LOGIN_CREDENTIALS':
+        case 'INVALID_PASSWORD':
+          throw PosException('كلمة المرور الحالية غلط');
+        case 'WEAK_PASSWORD':
+          throw PosException('كلمة المرور الجديدة 6 حروف على الأقل');
+        default:
+          throw PosException('تعذّر تغيير كلمة المرور (${e.code})');
+      }
+    } on _Offline {
       throw PosException('تعذّر الاتصال بالإنترنت');
     }
   }
 
-  Future<void> updatePassword(String password) async {
-    try {
-      await _client.auth.updateUser(UserAttributes(password: password));
-    } on AuthException catch (e) {
-      throw PosException('تعذّر تغيير كلمة المرور: ${e.message}');
-    } catch (_) {
-      throw PosException('تعذّر الاتصال بالإنترنت');
-    }
-  }
-
-  SupabaseClient get _client => Supabase.instance.client;
-
-  /// معرّف المستخدم الحالي على السيرفر.
-  String? get currentUid => _client.auth.currentUser?.id;
-
-  /// مستخدمين المحل (الـ RLS بيرجّع محلك بس).
-  Future<List<Map<String, dynamic>>> listUsers() async {
-    try {
-      return await _client.from('profiles').select('id, username, role, active').order('username');
-    } catch (_) {
-      throw PosException('تعذّر تحميل المستخدمين، راجع النت');
-    }
-  }
-
-  /// إضافة / تغيير كلمة مرور / إيقاف، عن طريق دالة manage-users على السيرفر.
-  Future<void> manageUser(Map<String, dynamic> body) async {
-    try {
-      await _client.functions.invoke('manage-users', body: body);
-    } on FunctionException catch (e) {
-      final d = e.details;
-      throw PosException(d is Map && d['error'] != null ? '${d['error']}' : 'تعذّر تنفيذ العملية (${e.status})');
-    } catch (_) {
-      throw PosException('تعذّر الاتصال بالإنترنت');
-    }
-  }
+  // ---------- الجلسة ----------
 
   AppUser _toUser(Map<String, dynamic> p) => AppUser(
         id: 0,
@@ -103,49 +412,69 @@ class AuthService {
 
   /// المستخدم المحفوظ من آخر دخول (من غير اتصال). null = لازم يسجل دخول.
   AppUser? restoreUser() {
-    final session = _client.auth.currentSession;
+    final session = _session;
     final raw = _prefs.getString(_profileKey);
     if (session == null || raw == null) return null;
     try {
       final p = jsonDecode(raw) as Map<String, dynamic>;
-      if (p['uid'] != session.user.id) return null;
+      if (p['uid'] != session.uid) return null;
       return _toUser(p);
     } catch (_) {
       return null;
     }
   }
 
-  Future<Map<String, dynamic>> _fetchProfile(String uid) =>
-      _client.from('profiles').select('username, role, active').eq('id', uid).single();
-
   /// تسجيل دخول. بيرمي PosException برسالة عربي مفهومة.
   Future<AppUser> signIn(String identifier, String password) async {
     if (identifier.trim().isEmpty || password.isEmpty) {
       throw PosException('ادخل اسم المستخدم وكلمة المرور');
     }
+    final email = loginEmail(identifier);
     try {
-      final res = await _client.auth.signInWithPassword(
-        email: loginEmail(identifier),
-        password: password,
-      );
-      final uid = res.user?.id;
-      if (uid == null) throw PosException('تعذّر تسجيل الدخول');
-      final p = await _fetchProfile(uid);
+      final res = await _auth('signInWithPassword', {
+        'email': email,
+        'password': password,
+        'returnSecureToken': true,
+      });
+      await _saveSession(_Session.fromAuth(res, email));
+      final p = await _fetchProfile();
+      if (p == null) {
+        await signOut();
+        throw PosException('الحساب مش مربوط بمحل، كلم المدير');
+      }
       if (p['active'] != true) {
         await signOut();
         throw PosException('الحساب ده موقوف، كلم المدير');
       }
-      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': uid}));
+      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
       return _toUser(p);
     } on PosException {
       rethrow;
-    } on AuthException catch (e) {
-      final bad = e.statusCode == '400' || e.message.toLowerCase().contains('invalid');
-      throw PosException(bad ? 'بيانات الدخول غير صحيحة' : 'تعذّر تسجيل الدخول: ${e.message}');
-    } on PostgrestException {
-      await signOut();
-      throw PosException('الحساب مش مربوط بمحل، كلم المدير');
-    } catch (_) {
+    } on _FbError catch (e) {
+      final stored = _session != null; // الدخول نجح لكن قراءة الصف فشلت
+      if (stored) await signOut();
+      switch (e.code) {
+        case 'INVALID_LOGIN_CREDENTIALS':
+        case 'INVALID_PASSWORD':
+        case 'EMAIL_NOT_FOUND':
+        case 'INVALID_EMAIL':
+          throw PosException('بيانات الدخول غير صحيحة');
+        case 'USER_DISABLED':
+          throw PosException('الحساب ده موقوف، كلم المدير');
+        case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+          throw PosException('محاولات كتير، جرّب بعد شوية');
+        case 'OPERATION_NOT_ALLOWED':
+          throw PosException('فعّل Email/Password من Firebase > Authentication');
+        case 'API_KEY_INVALID':
+          throw PosException('مفتاح Firebase غلط في lib/config.dart');
+        case 'HTTP_403':
+          throw PosException('الحساب مش مربوط بمحل، كلم المدير');
+        default:
+          throw PosException('تعذّر تسجيل الدخول (${e.code})');
+      }
+    } on _NoSession {
+      throw PosException('تعذّر تسجيل الدخول');
+    } on _Offline {
       throw PosException('تعذّر الاتصال بالإنترنت. أول تسجيل دخول على الجهاز يحتاج نت');
     }
   }
@@ -153,17 +482,14 @@ class AuthService {
   /// مراجعة الحساب مع السيرفر (لو فيه نت). null = مفيش تغيير أو مفيش اتصال.
   /// بيرجّع [revoked] = true لو الحساب اتوقف أو اتشال.
   Future<({AppUser? user, bool revoked})> verify() async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) return (user: null, revoked: true);
+    if (_session == null) return (user: null, revoked: true);
     try {
-      final p = await _fetchProfile(uid);
-      if (p['active'] != true) return (user: null, revoked: true);
-      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': uid}));
+      final p = await _fetchProfile();
+      if (p == null || p['active'] != true) return (user: null, revoked: true);
+      await _prefs.setString(_profileKey, jsonEncode({...p, 'uid': _session!.uid}));
       return (user: _toUser(p), revoked: false);
-    } on PostgrestException catch (e) {
-      // مفيش صف للمستخدم = اتشال من المحل
-      if (e.code == 'PGRST116') return (user: null, revoked: true);
-      return (user: null, revoked: false);
+    } on _NoSession {
+      return (user: null, revoked: true);
     } catch (_) {
       return (user: null, revoked: false); // مفيش نت: كمّل بالنسخة المحفوظة
     }
@@ -171,10 +497,6 @@ class AuthService {
 
   Future<void> signOut() async {
     await _prefs.remove(_profileKey);
-    try {
-      await _client.auth.signOut();
-    } catch (_) {
-      // مفيش نت: الجلسة المحلية اتمسحت، والسيرفر هيلغيها لما تنتهي.
-    }
+    await _saveSession(null);
   }
 }

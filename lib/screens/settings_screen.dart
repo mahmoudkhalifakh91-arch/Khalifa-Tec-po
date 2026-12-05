@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../core/format.dart';
 import '../store.dart';
+import 'people_screens.dart' show changeMyPasswordDialog;
 import '../widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -164,6 +165,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
         ),
+        if (store.auth != null && store.user != null) ...[
+          const SectionTitle('الحساب'),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: () => changeMyPasswordDialog(context, store),
+              icon: const Icon(Icons.key),
+              label: const Text('تغيير كلمة المرور'),
+            ),
+          ),
+        ],
         const SectionTitle('منطقة الخطر'),
         Align(
           alignment: AlignmentDirectional.centerStart,

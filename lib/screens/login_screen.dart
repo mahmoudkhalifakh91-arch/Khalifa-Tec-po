@@ -43,38 +43,20 @@ class _LoginScreenState extends State<LoginScreen> {
       toast(context, 'خدمة تسجيل الدخول غير متاحة', error: true);
       return;
     }
-    final email = _name.text;
     setState(() => _busy = true);
     try {
-      await auth.sendResetCode(email);
+      await auth.sendResetCode(_name.text);
       if (!mounted) return;
-      final code = TextEditingController();
-      final verified = await showDialog<bool>(
+      await showDialog<void>(
         context: context,
-        barrierDismissible: false,
         builder: (dialog) => AlertDialog(
-          title: const Text('اكتب الكود اللي وصلك على الإيميل'),
-          content: field(code, 'الكود', number: true),
+          title: const Text('تم إرسال رابط الاسترجاع'),
+          content: const Text('افتح الإيميل (وراجع مجلد Spam كمان) واضغط على الرابط، اختار كلمة مرور جديدة، وبعدها سجّل دخول بيها.'),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  await auth.verifyResetCode(email, code.text);
-                  if (dialog.mounted) Navigator.pop(dialog, true);
-                } on PosException catch (e) {
-                  if (dialog.mounted) toast(dialog, e.message, error: true);
-                }
-              },
-              child: const Text('تأكيد'),
-            ),
+            FilledButton(onPressed: () => Navigator.pop(dialog), child: const Text('تمام')),
           ],
         ),
       );
-      if (verified == true) auth.recovering.value = true;
     } on PosException catch (e) {
       if (mounted) toast(context, e.message, error: true);
     } finally {

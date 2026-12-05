@@ -1,34 +1,29 @@
 # Khalifa Tech POS
 
-## تسجيل الدخول عن طريق Supabase (جديد)
-- الدخول بقى عن طريق Supabase Auth: المدير بإيميله، والموظف باسم المستخدم (بيتحول داخلياً لـ `اسم@pos.khalifa.local`).
-- الإعدادات في `lib/config.dart` (الـ URL والمفتاح العام فقط. ممنوع تحط مفتاح service_role أو secret).
-- أول تسجيل دخول على أي جهاز محتاج نت. بعدها الجلسة بتتحفظ والتطبيق بيفتح من غير نت، وبيراجع الحساب مع السيرفر لما النت يرجع.
-- البيانات (مبيعات، مخزون...) لسه محلية في الجهاز. المزامنة هتتضاف في خطوة لاحقة.
-- أول ما تعمل `flutter pub get` هيتنزل `supabase_flutter`.
-- إضافة موظف جديد (مؤقتاً): من لوحة Supabase اعمل مستخدم بإيميل `اسم@pos.khalifa.local` ثم ضيف له صف في جدول `profiles`.
+## تسجيل الدخول والمستخدمين (Firebase، الخطة المجانية Spark)
+- الدخول عن طريق **Firebase Authentication**: المدير بإيميله، والموظف باسم المستخدم (بيتحول داخلياً لـ `اسم@pos.khalifa.local`).
+- بيانات المستخدم (الاسم، الدور، موقوف/شغال، المحل) في **Firestore** مجموعة `users`، وقواعد الحماية في `firebase/firestore.rules`.
+- التطبيق بيكلم Firebase بواجهة REST، فمفيش مكتبات Firebase في الـ build، ونفس الكود شغال على أندرويد وويندوز والويب.
+- أول تسجيل دخول على أي جهاز محتاج نت. بعدها الجلسة بتتحفظ والتطبيق بيفتح من غير نت، وبيراجع الحساب لما النت يرجع.
+- بيانات المحل (مبيعات، مخزون...) لسه محلية على الجهاز، وFirebase بيتحكم في الدخول بس.
 
-- **نسيت كلمة المرور**: بيوصل كود على الإيميل وتكتبه في التطبيق. محتاج SMTP خاص، وقالب Reset Password يكون فيه `{{ .Token }}` من غير `{{ .ConfirmationURL }}`.
+### التفعيل (مرة واحدة)
+1. **Firebase Console** > Add project (وقفّل Google Analytics).
+2. **Authentication** > Get started > Sign-in method > فعّل **Email/Password**.
+3. **Firestore Database** > Create database (Production mode).
+4. **Firestore > Rules**: الصق محتوى `firebase/firestore.rules` واضغط Publish.
+5. **Project settings > General**: انسخ **Project ID** و **Web API Key** وحطهم في `lib/config.dart`. (لو قيّدت الـ API key، ما تقيّدهوش بـ HTTP referrer.)
+6. **أول مدير**: من Authentication > Users > Add user (إيميلك وكلمة مرور). انسخ الـ User UID بتاعه، وبعدين من Firestore اعمل Collection اسمها `users` وDocument الـ ID بتاعه هو الـ UID ده، وفيه الحقول:
+   - `username` (string): اسم يظهر في التطبيق
+   - `role` (string): `manager`
+   - `active` (boolean): `true`
+   - `shopId` (string): أي اسم للمحل، مثلاً `main` (كل مستخدمي المحل لازم نفس القيمة)
+7. من التطبيق ادخل بحساب المدير، ومن تبويب «المستخدمين» ضيف الموظفين.
 
-## إشعارات Push (Firebase + Supabase) — جديد
-الفكرة: لما صنف يوصل للحد الأدنى أو الأقصى على أي جهاز، التطبيق بيبعت حدث واحد لدالة `send-push` على Supabase، والدالة بتبعته عن طريق Firebase (FCM) لموبايلات المديرين حتى لو التطبيق مقفول.
-- تسجيل الدخول فاضل على Supabase Auth زي ما هو. Firebase للإشعارات بس.
-- الإشعار بيتبعت **مرة واحدة لكل عبور للحد** (مش كل بيعة ومش كل دقيقة)، وأول تفعيل بيسجّل الوضع الحالي من غير ما يبعت سيل إشعارات.
-- الباقة المجانية: FCM مجاني من غير حد. على Supabase مفيش Realtime ولا تخزين ولا Polling، فقط استدعاء دالة لكل حدث + صفوف صغيرة جداً في `device_tokens`.
-- الاستقبال أندرويد بس. ويندوز بيبعت الأحداث لكن مبيستقبلش Push (نسخة ويندوز بتتبنى من غير Firebase علشان تبقى أخف).
-- البيانات لسه محلية على كل جهاز، فالإشعار بيعبّر عن مخزون الجهاز اللي حصل عليه الحدث. لما تتضاف المزامنة هتبقى موحّدة من غير تغيير في الإشعارات نفسها.
-
-### خطوات التفعيل (مرة واحدة)
-1. **Firebase**: اعمل مشروع جديد للكاشير (Spark المجاني، وقفّل Google Analytics). ضيف تطبيق Android باسم الحزمة `com.khalifatech.khalifa_pos` ونزّل `google-services.json`.
-2. **GitHub**: Settings > Secrets and variables > Actions > New secret باسم `GOOGLE_SERVICES_JSON` وحط فيه محتوى الملف كله.
-3. **Firebase**: Project settings > Service accounts > Generate new private key. ده ملف سري، ما تحطوش في GitHub ولا في التطبيق.
-4. **Supabase SQL Editor**: شغّل `supabase/005_push.sql` مرة واحدة.
-5. **Supabase Secrets**: اعمل secret باسم `FIREBASE_SERVICE_ACCOUNT` وحط فيه محتوى ملف الخطوة 3 كله (من Dashboard > Edge Functions > Secrets، أو `supabase secrets set FIREBASE_SERVICE_ACCOUNT="$(cat key.json)"`).
-6. **انشر الدالة** بنفس طريقة `manage-users`: `supabase functions deploy send-push`.
-7. ارفع الكود على GitHub، نزّل الـ APK، ادخل بحساب مدير على الموبايل ووافق على الإشعارات.
-8. **تجربة**: من جهاز تاني (أو ويندوز) بيع صنف لحد ما يوصل للحد الأدنى، المفروض الإشعار يوصل موبايل المدير.
-
-لو الـ build فشل بسبب نسخ Firebase، جرّب `firebase_core: ^4.15.1` و `firebase_messaging: ^16.7.1` في `pubspec.yaml`.
+### ملاحظات الخطة المجانية
+- **نسيت كلمة المرور**: Firebase بيبعت رابط على الإيميل (للحسابات اللي بإيميل حقيقي، يعني المدير). تقدر تعدّل نص الإيميل من Authentication > Templates.
+- تغيير كلمة المرور: كل مستخدم بيغيّرها بنفسه من الإعدادات. المدير **مقدرش** يغيّر كلمة مرور موظف (ده محتاج Cloud Functions). لو موظف نسيها: أوقف حسابه واعمل له حساب باسم تاني.
+- **الإشعارات البعيدة (Push) على باقي الأجهزة متوقفة** لأنها محتاجة سيرفر (Cloud Functions). تنبيهات المخزون المحلية على كل جهاز شغالة عادي.
 
 ## الجديد في الإصدار ده
 - **صورة لكل صنف**: ارفع صورة من الجهاز (بتتصغّر تلقائياً لـ 360px وتتحفظ JPEG حوالي 15–40KB) أو اختار صورة جاهزة (أسمنت، مواسير بولي، صرف PVC، محابس، لوازم). الصورة بتظهر في شاشة البيع والسلة والمخزون والمشتريات.

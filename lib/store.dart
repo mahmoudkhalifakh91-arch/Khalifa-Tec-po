@@ -71,7 +71,7 @@ class PosStore extends ChangeNotifier {
   }
 
   final SharedPreferences _prefs;
-  late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => user != null && auth != null);
+  late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => false); // Push بعيد متوقف على Spark
   Timer? _alertTimer;
   PosData data;
   String? loadError;
@@ -289,7 +289,7 @@ class PosStore extends ChangeNotifier {
     });
   }
 
-  /// تسجيل الدخول عن طريق Supabase Auth (إيميل المدير أو اسم مستخدم الموظف).
+  /// تسجيل الدخول عن طريق Firebase Auth (إيميل المدير أو اسم مستخدم الموظف).
   Future<void> signIn(String identifier, String password) async {
     final a = auth;
     if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
