@@ -14,14 +14,16 @@ String limitText(Product p, double v) => p.isBulk ? bagStockText(v, p.bagWeightK
 /// منطق إشعارات المخزون:
 /// - الحد الأقصى: إشعار مرة واحدة لما الصنف يوصله، ولا يتكرر إلا لو نزل تحته ووصله تاني.
 /// - الحد الأدنى: إشعار يومي لكل صنف تحت الحد، بعد الساعة المحددة في الإعدادات.
-/// الإشعارات بتتبعت لما التطبيق يكون مفتوح (ولو في تبويب تاني). التنبيهات جوه التطبيق (الجرس) شغالة دايماً.
+/// على أندرويد فيه ملخص يومي مجدول بيوصل والتطبيق مقفول. التنبيهات جوه التطبيق (الجرس) شغالة دايماً.
 class AlertEngine {
   AlertEngine(this._prefs) {
     _load();
   }
   final SharedPreferences _prefs;
   final Set<int> _maxSent = {};
+  final Set<int> _minSent = {};
   String _lastMinDay = '';
+  String? _scheduled;
   bool _busy = false;
 
   void _load() {
@@ -32,19 +34,25 @@ class AlertEngine {
       _maxSent
         ..clear()
         ..addAll((m['maxSent'] as List? ?? const []).map((e) => (e as num).toInt()));
+      _minSent
+        ..clear()
+        ..addAll((m['minSent'] as List? ?? const []).map((e) => (e as num).toInt()));
       _lastMinDay = m['lastMinDay'] as String? ?? '';
     } catch (_) {}
   }
 
   Future<void> _persist() =>
-      _prefs.setString(_alertKey, jsonEncode({'maxSent': _maxSent.toList(), 'lastMinDay': _lastMinDay}));
+      _prefs.setString(_alertKey, jsonEncode({'maxSent': _maxSent.toList(), 'minSent': _minSent.toList(), 'lastMinDay': _lastMinDay}));
 
   Future<void> check(PosData d, {DateTime? now}) async {
     if (_busy) return;
     _busy = true;
     try {
       final s = d.settings;
-      if (!s.alertsOn) return;
+      if (!s.alertsOn) {
+        if (_scheduled != '' && await notify.notifyDaily('', null, s.alertHour)) _scheduled = '';
+        return;
+      }
       // مفيش علامة "اتبعت" إلا لو الإشعار فعلاً اتبعت (الإذن ممنوح)
       if (await notify.notifyPermission() != 'granted') return;
       final t = now ?? DateTime.now();
@@ -66,6 +74,35 @@ class AlertEngine {
             'max-${p.id}',
           );
         }
+      }
+
+      // الحد الأدنى: إشعار فوري أول ما الصنف يوصل للحد
+      final lowIds = {for (final p in d.lowProducts) p.id};
+      for (final id in _minSent.where((id) => !lowIds.contains(id)).toList()) {
+        _minSent.remove(id);
+        changed = true;
+      }
+      final newLow = [for (final p in d.lowProducts) if (!_minSent.contains(p.id)) p];
+      for (final p in newLow) {
+        _minSent.add(p.id);
+        changed = true;
+      }
+      for (final p in newLow.take(6)) {
+        await notify.notifyShow(
+          'وصل للحد الأدنى: ${p.name}',
+          'المتبقي ${p.stockText} (الحد الأدنى ${limitText(p, p.minStock)})',
+          'min-${p.id}',
+        );
+      }
+
+      // ملخص يومي مجدول بيوصل حتى لو التطبيق مقفول
+      final summary = d.lowProducts.isEmpty
+          ? null
+          : d.lowProducts.take(5).map((p) => '${p.name}: ${p.stockText}').join('، ') +
+              (d.lowProducts.length > 5 ? ' و ${d.lowProducts.length - 5} تانيين' : '');
+      final key = summary == null ? '' : '${s.alertHour}|$summary';
+      if (_scheduled != key && await notify.notifyDaily('أصناف تحت الحد الأدنى', summary, s.alertHour)) {
+        _scheduled = key;
       }
 
       // الحد الأدنى: كل يوم بعد الساعة المحددة

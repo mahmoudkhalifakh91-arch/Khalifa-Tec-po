@@ -215,7 +215,7 @@ class _AlertSettingsState extends State<_AlertSettings> {
     if (p == 'granted') {
       await widget.store.alerts.test();
     } else if (p == 'denied') {
-      toast(context, 'الإشعارات ممنوعة. فعّلها من إعدادات الموقع في المتصفح', error: true);
+      toast(context, 'الإشعارات ممنوعة. فعّلها من إعدادات التطبيق أو المتصفح', error: true);
     }
   }
 
@@ -229,7 +229,7 @@ class _AlertSettingsState extends State<_AlertSettings> {
     final s = widget.store.data.settings;
     final status = switch (_perm) {
       'granted' => 'الإشعارات مسموحة ✅',
-      'denied' => 'الإشعارات ممنوعة من المتصفح ❌',
+      'denied' => 'الإشعارات ممنوعة ❌',
       'default' => 'لسه ما سمحتش بالإشعارات',
       'unsupported' => 'الإشعارات غير مدعومة هنا (التنبيهات بتظهر جوه التطبيق بس)',
       _ => 'جاري الفحص...',
@@ -269,8 +269,8 @@ class _AlertSettingsState extends State<_AlertSettings> {
             const SizedBox(height: 8),
             const Text(
               'الحد الأقصى: إشعار مرة واحدة لما الصنف يوصله. الحد الأدنى: إشعار كل يوم للأصناف اللي تحت الحد. '
-              'الإشعارات بتوصل طول ما التطبيق مفتوح في المتصفح (حتى لو في تبويب تاني). '
-              'لو المتصفح مقفول هتلاقي التنبيه أول ما تفتح التطبيق.',
+              'على أندرويد: إشعار أول ما الصنف يوصل للحد، وملخص يومي بيوصل حتى لو التطبيق مقفول. '
+              'في المتصفح: الإشعارات بتوصل طول ما التطبيق مفتوح.',
               style: TextStyle(fontSize: 12),
             ),
           ],

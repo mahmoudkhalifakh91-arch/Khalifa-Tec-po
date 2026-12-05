@@ -69,6 +69,30 @@ class AuthService {
 
   SupabaseClient get _client => Supabase.instance.client;
 
+  /// معرّف المستخدم الحالي على السيرفر.
+  String? get currentUid => _client.auth.currentUser?.id;
+
+  /// مستخدمين المحل (الـ RLS بيرجّع محلك بس).
+  Future<List<Map<String, dynamic>>> listUsers() async {
+    try {
+      return await _client.from('profiles').select('id, username, role, active').order('username');
+    } catch (_) {
+      throw PosException('تعذّر تحميل المستخدمين، راجع النت');
+    }
+  }
+
+  /// إضافة / تغيير كلمة مرور / إيقاف، عن طريق دالة manage-users على السيرفر.
+  Future<void> manageUser(Map<String, dynamic> body) async {
+    try {
+      await _client.functions.invoke('manage-users', body: body);
+    } on FunctionException catch (e) {
+      final d = e.details;
+      throw PosException(d is Map && d['error'] != null ? '${d['error']}' : 'تعذّر تنفيذ العملية (${e.status})');
+    } catch (_) {
+      throw PosException('تعذّر الاتصال بالإنترنت');
+    }
+  }
+
   AppUser _toUser(Map<String, dynamic> p) => AppUser(
         id: 0,
         username: p['username'] as String,

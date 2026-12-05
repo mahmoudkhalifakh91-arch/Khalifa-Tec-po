@@ -31,3 +31,6 @@ Future<void> notifyShow(String title, String body, String tag) async {
     _show(title.toJS, body.toJS, tag.toJS);
   } catch (_) {}
 }
+
+/// المتصفح مفيهوش جدولة وهو مقفول.
+Future<bool> notifyDaily(String title, String? body, int hour) async => true;

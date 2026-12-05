@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/pos_data.dart' show PosException;
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -351,38 +352,158 @@ class _UserDialogState extends State<_UserDialog> {
   }
 }
 
-/// إدارة المستخدمين اتنقلت للسيرفر (Supabase Auth). لحد ما نضيف الإضافة من هنا،
-/// حسابات الموظفين بتتعمل من لوحة Supabase.
-class ServerUsersScreen extends StatelessWidget {
+/// إدارة المستخدمين على السيرفر (Supabase). محتاجة نت.
+class ServerUsersScreen extends StatefulWidget {
   const ServerUsersScreen({super.key, required this.store});
   final PosStore store;
+  @override
+  State<ServerUsersScreen> createState() => _ServerUsersScreenState();
+}
+
+class _ServerUsersScreenState extends State<ServerUsersScreen> {
+  List<Map<String, dynamic>> _users = const [];
+  String? _error;
+  bool _loading = true;
 
   @override
-  Widget build(BuildContext context) {
-    final me = store.user;
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        const SectionTitle('المستخدمين'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final auth = widget.store.auth;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      if (auth == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
+      final users = await auth.listUsers();
+      if (mounted) setState(() => _users = users);
+    } on PosException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _run(Map<String, dynamic> body, String success) async {
+    try {
+      await widget.store.auth!.manageUser(body);
+      if (!mounted) return;
+      toast(context, success);
+      await _load();
+    } on PosException catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _add() async {
+    final name = TextEditingController();
+    final pass = TextEditingController();
+    var role = 'employee';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (dialog, setDialog) => AlertDialog(
+          title: const Text('إضافة مستخدم جديد'),
+          content: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text('مسجّل دخول: ${me?.username ?? ''} (${me?.role ?? ''})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 12),
-                const Text(
-                  'حسابات الدخول بقت على السيرفر، فأي مستخدم جديد بيتضاف من لوحة Supabase '
-                  '(Authentication ← Users) وبعدها بيتربط بالمحل. إضافة الموظفين من هنا '
-                  'هتتفعّل في الخطوة الجاية.',
-                  style: TextStyle(height: 1.7),
+                field(name, 'اسم المستخدم (إنجليزي)'),
+                field(pass, 'كلمة المرور (6 على الأقل)', password: true),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'employee', label: Text(roleEmployee)),
+                    ButtonSegment(value: 'manager', label: Text(roleManager)),
+                  ],
+                  selected: {role},
+                  onSelectionChanged: (s) => setDialog(() => role = s.first),
                 ),
               ],
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('إضافة')),
+          ],
         ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(
+      {'action': 'create', 'username': name.text, 'password': pass.text, 'role': role},
+      'تمت إضافة المستخدم',
+    );
+  }
+
+  Future<void> _password(Map<String, dynamic> u) async {
+    final pass = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('كلمة مرور جديدة لـ ${u['username']}'),
+        content: field(pass, 'كلمة المرور (6 على الأقل)', password: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run({'action': 'password', 'id': u['id'], 'password': pass.text}, 'تم تغيير كلمة المرور');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final myId = widget.store.auth?.currentUid;
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Row(
+          children: [
+            Expanded(child: SectionTitle('المستخدمون (${_users.length})')),
+            IconButton(tooltip: 'تحديث', onPressed: _load, icon: const Icon(Icons.refresh)),
+            FilledButton.icon(
+              onPressed: _add,
+              icon: const Icon(Icons.person_add_alt_1),
+              label: const Text('إضافة مستخدم'),
+            ),
+          ],
+        ),
+        if (_loading) const Center(child: CircularProgressIndicator()),
+        if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
+        for (final u in _users)
+          Card(
+            child: ListTile(
+              title: Text('${u['username']}${u['id'] == myId ? ' (أنت)' : ''}'),
+              subtitle: Text(
+                '${u['role'] == 'manager' ? roleManager : roleEmployee}${u['active'] == true ? '' : ' - موقوف'}',
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'تغيير كلمة المرور',
+                    icon: const Icon(Icons.key, color: Colors.orange),
+                    onPressed: () => _password(u),
+                  ),
+                  if (u['id'] != myId)
+                    Switch(
+                      value: u['active'] == true,
+                      onChanged: (v) => _run(
+                        {'action': 'active', 'id': u['id'], 'active': v},
+                        v ? 'تم تفعيل الحساب' : 'تم إيقاف الحساب',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }
