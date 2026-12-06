@@ -15,7 +15,8 @@ import 'core/sync_diff.dart';
 
 const _stateKey = 'khalifa_sync_v1';
 const _root = 'projects/$firebaseProjectId/databases/(default)/documents';
-const _pollEvery = Duration(seconds: 60);
+const _pollEvery = Duration(seconds: 15);
+const _backupKey = 'khalifa_pre_sync_backup_v1';
 const _maxWrites = 150; // أقصى عدد كتابات في الطلب الواحد (غير علامة العملية)
 const _maxBytes = 1500000; // وأقصى حجم تقريبي للطلب
 
@@ -59,6 +60,8 @@ class SyncEngine extends ChangeNotifier {
   bool _busy = false;
   bool _again = false;
   bool _started = false;
+  bool _conflict = false;
+  bool _waiting = false;
   Set<String> _pendingSet = {};
   Map<int, double> _pendingStockMap = {};
 
@@ -69,6 +72,13 @@ class SyncEngine extends ChangeNotifier {
   bool get enabled => _ready && _letter != null && _shop != null;
   String get letter => _letter ?? '';
   String? get shopId => _shop;
+
+  /// الجهاز عليه فواتير مش على السيرفر والسيرفر فيه بيانات: محتاج قرار المستخدم (مرة واحدة).
+  bool get conflict => _conflict;
+
+  /// السيرفر لسه فاضي ومستني المدير يشغّل أول جهاز.
+  bool get waiting => _waiting;
+  String? get preSyncBackup => _prefs.getString(_backupKey);
   int get deviceNo => deviceNoOfLetter(_letter ?? '');
   int get pending => _outbox.length;
   int get rejectedCount => _rejected.length;
@@ -113,15 +123,18 @@ class SyncEngine extends ChangeNotifier {
   }
 
   // ---------- تشغيل وإيقاف ----------
+  /// بيشتغل بعد تسجيل الدخول: لو المزامنة لسه مش مجهّزة بيجهّزها لوحده، وبعدين بيرفع ويسحب باستمرار.
   void start() {
-    if (_started || !enabled) return;
+    if (_started) return;
     _started = true;
-    final d = _host.data;
-    _shadow.snapshot(d, isManager: _isManager);
-    _settingsJson = jsonEncode(syncSettingsJson(d.settings));
-    final before = '${d.nextId}/${d.nextInvoice}';
-    _recoverCounters();
-    if (before != '${d.nextId}/${d.nextInvoice}') _host.remoteApplied();
+    if (enabled) {
+      final d = _host.data;
+      _shadow.snapshot(d, isManager: _isManager);
+      _settingsJson = jsonEncode(syncSettingsJson(d.settings));
+      final before = '${d.nextId}/${d.nextInvoice}';
+      _recoverCounters();
+      if (before != '${d.nextId}/${d.nextInvoice}') _host.remoteApplied();
+    }
     _timer = Timer.periodic(_pollEvery, (_) => unawaited(syncNow()));
     unawaited(syncNow());
   }
@@ -155,14 +168,18 @@ class SyncEngine extends ChangeNotifier {
 
   void _schedulePush() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 700), () => unawaited(syncNow()));
+    _debounce = Timer(const Duration(milliseconds: 300), () => unawaited(syncNow()));
   }
 
   /// دورة مزامنة: رفع الطابور ثم سحب التغييرات الجديدة.
   Future<void> syncNow() async {
-    if (!enabled) return;
+    if (!_started) return;
     if (_busy) {
       _again = true;
+      return;
+    }
+    if (!enabled) {
+      await _autoSetup();
       return;
     }
     _busy = true;
@@ -620,40 +637,85 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  /// تفعيل المزامنة على الجهاز ده.
-  /// [uploadLocal] = true: يرفع بيانات الجهاز للسيرفر (أول جهاز بس). false: يسحب بيانات السيرفر.
-  /// [reclaim] = الجهاز ده كان بيستخدم الحرف قبل كده (إعادة تثبيت).
-  Future<void> setup({required String letter, required bool uploadLocal, bool reclaim = false}) async {
-    final l = letter.toUpperCase();
-    if (deviceNoOfLetter(l) == 0) throw PosException('اختار حرف من A إلى Z');
-    if (_busy) throw PosException('المزامنة شغالة، استنى لحظة');
-    if (uploadLocal && !_isManager) throw PosException('رفع البيانات للمدير بس');
+  /// الإعداد التلقائي: بيشتغل لوحده بعد تسجيل الدخول لحد ما يخلص (ويتعاد لو مفيش نت).
+  /// - السيرفر فاضي والمستخدم مدير: بيرفع بيانات الجهاز.
+  /// - السيرفر فاضي والمستخدم موظف: بيستنى المدير.
+  /// - السيرفر فيه بيانات والجهاز مفيهوش عمليات: بيسحب البيانات.
+  /// - السيرفر فيه بيانات والجهاز فيه عمليات: بيسأل المستخدم (مرة واحدة).
+  Future<void> _autoSetup() async {
+    if (_busy || _conflict) return;
     _busy = true;
+    lastError = null;
     notifyListeners();
     try {
-      stop();
       final shop = await _auth.syncShopId();
-      final uid = _auth.currentUid ?? '';
       _shop = shop;
       final hasData = await _newestOp(shop) != null;
-      if (uploadLocal && hasData) {
-        throw PosException('السيرفر فيه بيانات بالفعل. اختار سحب البيانات من السيرفر');
+      final d = _host.data;
+      final hasLocalWork = d.sales.isNotEmpty ||
+          d.payments.isNotEmpty ||
+          d.expenses.isNotEmpty ||
+          d.purchases.isNotEmpty ||
+          d.returns.isNotEmpty;
+      if (!hasData && !_isManager) {
+        _waiting = true;
+        return;
       }
-      if (!uploadLocal && !hasData) {
-        throw PosException('السيرفر لسه فاضي. فعّل المزامنة من الجهاز الأساسي الأول (ارفع بياناته)');
+      if (hasData && hasLocalWork) {
+        _conflict = true;
+        return;
       }
-      await _claim(shop, l, uid, reclaim);
-      _letter = l;
+      _waiting = false;
+      await _runSetup(shop, upload: !hasData);
+    } on FsException catch (e) {
+      lastError = _explain(e);
+    } on PosException catch (e) {
+      lastError = e.message;
+    } catch (_) {
+      lastError = 'تعذّر الإعداد التلقائي للمزامنة';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// بيحجز حرف جهاز فاضي (A، B، C...) تلقائياً.
+  Future<String> _claimFree(String shop, String uid) async {
+    final used = await usedLetters();
+    for (final l in deviceLetters.split('')) {
+      if (used.contains(l)) continue;
+      try {
+        await _claim(shop, l, uid, false);
+        return l;
+      } on PosException {
+        continue; // اتاخد في نفس اللحظة
+      }
+    }
+    throw PosException('كل حروف الأجهزة (A إلى Z) مستخدمة');
+  }
+
+  Future<void> _runSetup(String shop, {required bool upload}) async {
+    final uid = _auth.currentUid ?? '';
+    try {
+      _letter = await _claimFree(shop, uid);
       _outbox = [];
       _rejected = [];
       _seen = [];
-      if (uploadLocal) {
+      if (upload) {
         _recoverCounters();
         final tmp = SyncShadow();
         final d = _host.data;
-        final batches = _buildBatches(tmp.capture(d, isManager: true), syncSettingsJson(d.settings));
+        var batches = _buildBatches(tmp.capture(d, isManager: true), syncSettingsJson(d.settings));
         for (final b in batches) {
           await _commit(b);
+        }
+        // اللي اتغيّر أثناء الرفع
+        final more = tmp.capture(d, isManager: true);
+        if (more.isNotEmpty) {
+          batches = _buildBatches(more, null);
+          for (final b in batches) {
+            await _commit(b);
+          }
         }
         _cursor = '';
       } else {
@@ -666,11 +728,29 @@ class SyncEngine extends ChangeNotifier {
       _letter = null;
       _ready = false;
       rethrow;
+    }
+    final d = _host.data;
+    _shadow.snapshot(d, isManager: _isManager);
+    _settingsJson = jsonEncode(syncSettingsJson(d.settings));
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 200), syncNow));
+  }
+
+  /// حل التعارض: نسخة احتياطية تلقائية من بيانات الجهاز، وبعدها سحب بيانات السيرفر.
+  Future<void> resolveConflictAdopt() async {
+    if (_busy) throw PosException('المزامنة شغالة، استنى لحظة');
+    _busy = true;
+    notifyListeners();
+    try {
+      await _prefs.setString(_backupKey, jsonEncode(_host.data.toJson()));
+      final shop = await _auth.syncShopId();
+      _shop = shop;
+      await _runSetup(shop, upload: false);
+      _conflict = false;
+      lastError = null;
     } finally {
       _busy = false;
       notifyListeners();
     }
-    start();
   }
 
   /// بيستبدل بيانات الجهاز ببيانات السيرفر بالكامل (لو فشل التحميل البيانات المحلية بتفضل زي ما هي).
@@ -845,7 +925,13 @@ class SyncEngine extends ChangeNotifier {
 
     // 5) حالة المزامنة على الجهاز
     if (!enabled) {
-      bad('المزامنة مقفولة على الجهاز ده. فعّلها من الإعدادات');
+      if (_conflict) {
+        bad('الجهاز فيه فواتير مش على السيرفر والسيرفر فيه بيانات. محتاج قرارك (حل التعارض)');
+      } else if (_waiting) {
+        info('في انتظار المدير يشغّل أول جهاز');
+      } else {
+        info('المزامنة لسه بتتجهز تلقائياً. اضغط "مزامنة الآن" لو النت شغال');
+      }
     } else {
       ok('المزامنة مفعّلة. حرف الجهاز: $letter');
       info('عمليات مستنية الرفع: $pending | مرفوضة: $rejectedCount');
