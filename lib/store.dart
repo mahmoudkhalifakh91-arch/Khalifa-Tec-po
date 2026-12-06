@@ -12,10 +12,11 @@ import 'auth.dart';
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'push.dart';
+import 'sync.dart';
 
 const _dataKey = 'khalifa_pos_data_v1';
 
-class PosStore extends ChangeNotifier {
+class PosStore extends ChangeNotifier implements SyncHost {
   PosStore._(this._prefs, this.data, this.loadError);
 
   /// تحميل البيانات المحفوظة (أو بيانات تجريبية لو أول تشغيل).
@@ -36,9 +37,13 @@ class PosStore extends ChangeNotifier {
     }
     final store = PosStore._(prefs, data, error);
     store.auth = auth;
+    if (auth != null) store.sync = SyncEngine(prefs, auth, store);
     // المستخدم المحفوظ من آخر دخول (بيشتغل من غير نت)، وبنراجعه مع السيرفر في الخلفية.
     store.user = auth?.restoreUser();
-    if (store.user != null) unawaited(store._verifyUser());
+    if (store.user != null) {
+      unawaited(store._verifyUser());
+      store.sync?.start();
+    }
     store._startAlerts();
     return store;
   }
@@ -73,16 +78,31 @@ class PosStore extends ChangeNotifier {
   final SharedPreferences _prefs;
   late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => false); // Push بعيد متوقف على Spark
   Timer? _alertTimer;
+  @override
   PosData data;
   String? loadError;
   String? saveError;
+  @override
   AppUser? user;
   AuthService? auth;
+
+  /// مزامنة بيانات المحل مع Firestore (null لو Firebase مش متوصل).
+  SyncEngine? sync;
+
+  /// بيانات اتغيّرت من السيرفر (بتناديها المزامنة).
+  @override
+  void remoteApplied() {
+    _trimCart();
+    notifyListeners();
+    unawaited(_save());
+    unawaited(alerts.check(data));
+  }
 
   T mutate<T>(T Function(PosData d) action) {
     data.actor = user?.username ?? '';
     final result = action(data);
     _trimCart();
+    sync?.capture();
     notifyListeners();
     _save();
     unawaited(alerts.check(data));
@@ -294,6 +314,7 @@ class PosStore extends ChangeNotifier {
     final a = auth;
     if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
     user = await a.signIn(identifier, password);
+    sync?.start();
     notifyListeners();
     _syncPush();
   }
@@ -312,6 +333,7 @@ class PosStore extends ChangeNotifier {
   }
 
   void logout() {
+    sync?.stop();
     user = null;
     cart.clear();
     notifyListeners();
@@ -337,6 +359,9 @@ class PosStore extends ChangeNotifier {
   String exportBackup() => jsonEncode(data.toJson());
 
   Future<void> restoreBackup(String raw) async {
+    if (sync?.enabled == true) {
+      throw PosException('استرجاع نسخة غير متاح والمزامنة شغالة (هيبوّظ البيانات على باقي الأجهزة)');
+    }
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -349,6 +374,9 @@ class PosStore extends ChangeNotifier {
   }
 
   Future<void> clearAll() async {
+    if (sync?.enabled == true) {
+      throw PosException('مسح البيانات غير متاح والمزامنة شغالة. ألغِ المزامنة على الجهاز الأول');
+    }
     await _prefs.remove(_dataKey);
     data = PosData.sample();
     _resetCart();

@@ -17,6 +17,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'invoice_page.dart';
+import '../core/device_ids.dart';
 
 Future<void> showInvoice(BuildContext context, PosStore store, Sale sale) => Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -38,7 +39,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
       widget.store.data.settings.storeLogo.isEmpty ? null : base64Decode(widget.store.data.settings.storeLogo);
   bool _busy = false;
 
-  String get _fileName => 'فاتورة-${widget.sale.number}.pdf';
+  String get _fileName => 'فاتورة-${invoiceLabel(widget.sale.number)}.pdf';
 
   String get _customerPhone {
     if (widget.sale.customerPhone.isNotEmpty) return widget.sale.customerPhone;
@@ -91,7 +92,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     final st = widget.store.data.settings;
     final b = StringBuffer()
       ..writeln(st.storeName)
-      ..writeln('فاتورة رقم ${s.number} - ${arDateTime(s.date)}')
+      ..writeln('فاتورة رقم ${invoiceLabel(s.number)} - ${arDateTime(s.date)}')
       ..writeln('الإجمالي: ${egp(s.total)}');
     if (s.isCredit) {
       b
@@ -141,7 +142,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
             const Icon(Icons.check_circle_outline, size: 18, color: Brand.gold300),
             const SizedBox(width: 8),
             Text(
-              'معاينة الفاتورة — ${widget.sale.number}',
+              'معاينة الفاتورة — ${invoiceLabel(widget.sale.number)}',
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ],

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/device_ids.dart';
 
 /// إيصال بعرض 80mm بنفس تصميم فاتورة كاشير السباكة (الطول حسب عدد الأصناف).
 const double invoiceWidth = 302;
@@ -152,7 +153,7 @@ class InvoicePage extends StatelessWidget {
                 const SizedBox(height: 12),
                 const _Dashed(),
                 const SizedBox(height: 8),
-                _kv('رقم الفاتورة:', '${sale.number}', bold: true),
+                _kv('رقم الفاتورة:', invoiceLabel(sale.number), bold: true),
                 _kv('التاريخ:', arDateTime(sale.date)),
                 _kv('العميل:', customer, bold: true),
                 if (customerPhone.isNotEmpty) _kv('هاتف العميل:', customerPhone),

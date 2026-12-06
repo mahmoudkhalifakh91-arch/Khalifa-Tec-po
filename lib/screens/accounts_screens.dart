@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../export.dart';
 import '../store.dart';
 import '../widgets.dart';
+import '../core/device_ids.dart';
 
 typedef AmountResult = ({double amount, String note});
 
@@ -232,7 +233,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           for (final s in d.sales.where((s) => s.customerId == c.id)) {
             list.add(StatementEntry(
               s.date,
-              'فاتورة #${s.number}',
+              'فاتورة #${invoiceLabel(s.number)}',
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
             ));
@@ -240,7 +241,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
               r.date,
-              'مرتجع من فاتورة #${r.saleNumber}',
+              'مرتجع من فاتورة #${invoiceLabel(r.saleNumber)}',
               'قيمة المرتجع ${egp(r.refund)}',
               minus: r.creditReduction,
             ));

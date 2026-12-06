@@ -20,6 +20,19 @@ class _FbError implements Exception {
   final int status;
 }
 
+/// خطأ من Firestore في طبقة المزامنة. status = 0 معناه مفيش اتصال.
+class FsException implements Exception {
+  FsException(this.status, this.code, [this.message = '']);
+  final int status;
+
+  /// زي ALREADY_EXISTS أو PERMISSION_DENIED أو RESOURCE_EXHAUSTED أو OFFLINE.
+  final String code;
+  final String message;
+  bool get offline => status == 0;
+  @override
+  String toString() => 'FsException($status, $code, $message)';
+}
+
 /// مفيش اتصال بالإنترنت.
 class _Offline implements Exception {
   const _Offline();
@@ -210,6 +223,52 @@ class AuthService {
 
   /// معرّف المستخدم الحالي على السيرفر.
   String? get currentUid => _session?.uid;
+
+  /// معرّف المحل (بتستخدمه المزامنة).
+  Future<String> syncShopId() => _shopId();
+
+  /// طلب Firestore REST للمزامنة. [path] بيتضاف على .../documents
+  /// (مثلاً '/shops/x/ops' أو ':commit'). بيرمي FsException.
+  Future<Object?> fsRequest(String method, String path, [Object? body]) async {
+    final String token;
+    try {
+      token = await _token();
+    } on _Offline {
+      throw FsException(0, 'OFFLINE');
+    } on _NoSession {
+      throw FsException(401, 'NO_SESSION');
+    } on _FbError catch (e) {
+      throw FsException(e.status, e.code);
+    }
+    final uri = Uri.parse('$_fs$path');
+    final http.Response r;
+    try {
+      final headers = _json(token);
+      final Future<http.Response> req = method == 'GET'
+          ? http.get(uri, headers: headers)
+          : http.post(uri, headers: headers, body: jsonEncode(body ?? const <String, dynamic>{}));
+      r = await req.timeout(const Duration(seconds: 40));
+    } catch (_) {
+      throw FsException(0, 'OFFLINE');
+    }
+    Object? parsed;
+    try {
+      parsed = jsonDecode(utf8.decode(r.bodyBytes));
+    } catch (_) {
+      parsed = null;
+    }
+    if (r.statusCode >= 400) {
+      var code = 'HTTP_${r.statusCode}';
+      var msg = '';
+      Object? err = parsed is Map ? parsed['error'] : null;
+      if (err is Map) {
+        code = '${err['status'] ?? code}';
+        msg = '${err['message'] ?? ''}';
+      }
+      throw FsException(r.statusCode, code, msg);
+    }
+    return parsed;
+  }
 
   /// مستخدمين المحل (القواعد بترجّع محلك بس، والمدير بس هو اللي يقدر).
   Future<List<Map<String, dynamic>>> listUsers() async {

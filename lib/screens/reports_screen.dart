@@ -8,6 +8,7 @@ import '../invoice/invoice_preview.dart';
 import '../store.dart';
 import '../widgets.dart';
 import 'stock_alerts_screen.dart';
+import '../core/device_ids.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, required this.store});
@@ -151,7 +152,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final manager = store.user?.isManager ?? false;
     final invoices = d.sales
         .where(
-          (s) => '${s.number}'.contains(_query) || s.customerName.contains(_query) || s.customerPhone.contains(_query),
+          (s) => invoiceLabel(s.number).toLowerCase().contains(_query.toLowerCase()) || '${s.number}'.contains(_query) || s.customerName.contains(_query) || s.customerPhone.contains(_query),
         )
         .take(200)
         .toList();
@@ -204,7 +205,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'فاتورة #${s.number}',
+                        'فاتورة #${invoiceLabel(s.number)}',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       Text(
@@ -329,7 +330,7 @@ class _EditInvoiceDialogState extends State<_EditInvoiceDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: Text('تعديل الفاتورة #${widget.sale.number}'),
+        title: Text('تعديل الفاتورة #${invoiceLabel(widget.sale.number)}'),
         content: SizedBox(
           width: 500,
           child: SingleChildScrollView(
@@ -398,7 +399,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
     final d = widget.store.data;
     final s = widget.sale;
     return AlertDialog(
-      title: Text('مرتجع من فاتورة #${s.number}'),
+      title: Text('مرتجع من فاتورة #${invoiceLabel(s.number)}'),
       content: SizedBox(
         width: 440,
         child: ListView(

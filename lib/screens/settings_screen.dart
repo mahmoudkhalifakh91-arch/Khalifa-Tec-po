@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../core/format.dart';
 import '../store.dart';
 import 'people_screens.dart' show changeMyPasswordDialog;
+import 'sync_card.dart';
 import '../widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -146,6 +147,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
         ),
+        const SectionTitle('المزامنة مع Firebase'),
+        SyncCard(store: store),
         const SectionTitle('تنبيهات المخزون'),
         _AlertSettings(store: store),
         const SectionTitle('النسخ الاحتياطي'),

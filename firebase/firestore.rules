@@ -76,7 +76,7 @@ service cloud.firestore {
       match /sales/{number} {
         allow read: if inShop(shopId);
         allow create: if inShop(shopId)
-                      && request.resource.data.number == number
+                      && request.resource.data.number == int(number)
                       && request.resource.data.cashierUid == request.auth.uid
                       && request.resource.data.items is list
                       && request.resource.data.items.size() > 0
@@ -134,23 +134,23 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ملخص اليوم (إجماليات بتتحدث بـ increment مع كل عملية).
-      // الموظف يكتب فيه من غير ما يقراه (فيه التكلفة والربح)، والمدير يقرا.
-      match /summaries/{day} {
-        allow read: if managerOf(shopId);
-        allow create, update: if inShop(shopId)
-          && request.resource.data.keys().hasOnly(
-               ['day', 'invoices', 'sales', 'collected', 'credit', 'discount', 'cost',
-                'refunds', 'expenses', 'purchases', 'byProduct', 'updatedAt']);
-        allow delete: if false;
+      // علامات العمليات: كل طلب مزامنة بيسجّل علامة، والأجهزة التانية بتسأل عليها كل دقيقة
+      // علشان تعرف إيه المستندات اللي اتغيّرت. العلامة بتتكتب مرة واحدة وبعدين متتغيرش.
+      match /ops/{opId} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId)
+                      && request.resource.data.keys().hasOnly(['device', 'uid', 'paths', 'at'])
+                      && request.resource.data.uid == request.auth.uid;
+        allow update, delete: if false;
       }
 
-      // عدّاد التغييرات: الأجهزة بتسأل عليه كل شوية (قراءة واحدة) علشان تعرف لو فيه جديد.
-      match /meta/sync {
+      // حروف الأجهزة (A, B, C...): الحرف بيتسجّل مرة واحدة ومحدش ياخده تاني.
+      match /devices/{code} {
         allow read: if inShop(shopId);
-        allow create, update: if inShop(shopId)
-                      && request.resource.data.keys().hasOnly(['rev', 'updatedAt']);
-        allow delete: if false;
+        allow create: if inShop(shopId)
+                      && request.resource.data.keys().hasOnly(['uid', 'at'])
+                      && request.resource.data.uid == request.auth.uid;
+        allow update, delete: if false;
       }
 
       // إعدادات المحل (الاسم، نص الشكر، التنبيهات).
