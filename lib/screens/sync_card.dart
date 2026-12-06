@@ -45,10 +45,21 @@ class SyncCard extends StatelessWidget {
           style: TextStyle(height: 1.7),
         ),
         const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: sync.busy ? null : () => _setupDialog(context, sync),
-          icon: const Icon(Icons.cloud_sync),
-          label: const Text('تفعيل المزامنة'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: sync.busy ? null : () => _setupDialog(context, sync),
+              icon: const Icon(Icons.cloud_sync),
+              label: const Text('تفعيل المزامنة'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => runSyncDiagnosis(context, sync),
+              icon: const Icon(Icons.health_and_safety),
+              label: const Text('فحص الإعدادات'),
+            ),
+          ],
         ),
       ],
     );
@@ -71,6 +82,7 @@ class SyncCard extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text('حرف الجهاز: ${sync.letter}  (فواتير الجهاز ده بتبدأ بـ ${sync.letter}-)'),
+        if (sync.shopId != null) SelectableText('كود المحل: ${sync.shopId}'),
         Text('آخر مزامنة ناجحة: ${ok == null ? 'لسه' : arDateTime(ok)}'),
         Text('عمليات مستنية الرفع: ${sync.pending}'),
         if (sync.lastError != null)
@@ -99,6 +111,11 @@ class SyncCard extends StatelessWidget {
               onPressed: sync.busy ? null : () => _resync(context, sync),
               icon: const Icon(Icons.cloud_download),
               label: const Text('سحب كل البيانات من السيرفر'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => runSyncDiagnosis(context, sync),
+              icon: const Icon(Icons.health_and_safety),
+              label: const Text('فحص الإعدادات'),
             ),
             TextButton(
               onPressed: sync.busy ? null : () => _disable(context, sync),
@@ -251,4 +268,66 @@ class SyncCard extends StatelessWidget {
     Navigator.of(context, rootNavigator: true).pop();
     toast(context, error ?? 'تم تفعيل المزامنة', error: error != null);
   }
+}
+
+
+/// بيفحص إعدادات Firebase والمزامنة وبيعرض النتيجة.
+Future<void> runSyncDiagnosis(BuildContext context, SyncEngine sync) async {
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const AlertDialog(
+      content: Row(
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(width: 16),
+          Expanded(child: Text('جاري الفحص...')),
+        ],
+      ),
+    ),
+  );
+  List<String> lines;
+  try {
+    lines = await sync.diagnose();
+  } catch (e) {
+    lines = ['❌ تعذّر الفحص: $e'];
+  }
+  if (!context.mounted) return;
+  Navigator.of(context, rootNavigator: true).pop();
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('نتيجة الفحص'),
+      content: SingleChildScrollView(child: SelectableText(lines.join('\n'), style: const TextStyle(height: 1.8))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+    ),
+  );
+}
+
+/// نافذة حالة المزامنة السريعة (من أيقونة السحابة في الشريط العلوي).
+Future<void> showSyncStatusDialog(BuildContext context, PosStore store) async {
+  final sync = store.sync;
+  if (sync == null) return;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('حالة المزامنة'),
+      content: Text(
+        sync.enabled
+            ? 'المزامنة شغالة. حرف الجهاز: ${sync.letter}\nعمليات مستنية الرفع: ${sync.pending}\n${sync.lastError ?? 'مفيش أخطاء'}'
+            : 'المزامنة مقفولة، يعني الفواتير والبيانات على الجهاز ده بس ومش بتظهر على باقي الأجهزة.\nفعّلها من: الإعدادات ← المزامنة مع Firebase.',
+        style: const TextStyle(height: 1.8),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            runSyncDiagnosis(context, sync);
+          },
+          child: const Text('فحص الإعدادات'),
+        ),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+      ],
+    ),
+  );
 }

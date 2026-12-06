@@ -8,6 +8,7 @@ import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'screens/sync_badge.dart';
 
 void toast(BuildContext context, String message, {bool error = false}) {
   ScaffoldMessenger.of(context)
@@ -228,6 +229,7 @@ class AppHeader extends StatelessWidget {
                   ),
                 ),
                 if (wide) const _Clock(),
+                SyncBadge(store: store),
                 IconButton(
                   tooltip: 'تبديل الوضع',
                   onPressed: () => store.mutate(

@@ -68,6 +68,7 @@ class SyncEngine extends ChangeNotifier {
   // ---------- الحالة ----------
   bool get enabled => _ready && _letter != null && _shop != null;
   String get letter => _letter ?? '';
+  String? get shopId => _shop;
   int get deviceNo => deviceNoOfLetter(_letter ?? '');
   int get pending => _outbox.length;
   int get rejectedCount => _rejected.length;
@@ -751,6 +752,106 @@ class SyncEngine extends ChangeNotifier {
     _rejected = [];
     _persist();
     notifyListeners();
+  }
+
+  /// فحص شامل للإعدادات بيرجّع سطور مفهومة (✅ تمام، ❌ مشكلة، ℹ️ معلومة).
+  Future<List<String>> diagnose() async {
+    final out = <String>[];
+    void ok(String m) => out.add('✅ $m');
+    void bad(String m) => out.add('❌ $m');
+    void info(String m) => out.add('ℹ️ $m');
+
+    final uid = _auth.currentUid;
+    if (uid == null) {
+      bad('مفيش حساب مسجّل دخول');
+      return out;
+    }
+    ok('داخل بحساب: ${_host.user?.username ?? ''} (${_host.user?.role ?? ''})');
+
+    String shop;
+    try {
+      shop = await _auth.syncShopId();
+      info('كود المحل المحفوظ على الجهاز: $shop');
+    } catch (_) {
+      bad('الحساب مش مربوط بمحل. صف الحساب في users مفيهوش shopId');
+      return out;
+    }
+
+    // 1) صف الحساب على السيرفر دلوقتي
+    try {
+      final r = await _auth.fsRequest('GET', '/users/$uid');
+      final f = decodeFields(((r as Map)['fields'] as Map?) ?? const {});
+      if ('${f['shopId']}' != shop) {
+        bad('كود المحل على السيرفر (${f['shopId']}) غير المحفوظ على الجهاز. اعمل تسجيل خروج ودخول');
+      } else {
+        ok('الحساب موجود في Firestore ومربوط بنفس المحل');
+      }
+      if (f['active'] != true) bad('الحساب موقوف (active مش true)');
+      info('الصلاحية على السيرفر: ${f['role']}');
+    } on FsException catch (e) {
+      if (e.offline) {
+        bad('مفيش اتصال بالنت');
+        return out;
+      }
+      if (e.status == 404) {
+        bad('مفيش صف للحساب ده في مجموعة users (رقمه $uid)');
+      } else if (e.code == 'PERMISSION_DENIED') {
+        bad('القواعد رافضة القراءة. انشر firebase/firestore.rules من Firestore > Rules');
+      } else {
+        bad('خطأ من السيرفر: ${e.code}');
+      }
+      return out;
+    }
+
+    // 2) قراءة بيانات المحل
+    try {
+      final letters = await usedLetters();
+      ok('القواعد بتسمح بقراءة بيانات المحل');
+      info(letters.isEmpty ? 'مفيش أجهزة مسجّلة لسه' : 'الأجهزة المسجّلة: ${letters.join(' ، ')}');
+    } on FsException catch (e) {
+      if (e.code == 'PERMISSION_DENIED') {
+        bad('القواعد مش بتسمح بقراءة shops/$shop. غالباً قواعد Firestore القديمة لسه منشورة، انشر firestore.rules الجديدة');
+        return out;
+      }
+      bad('تعذّرت قراءة بيانات المحل: ${e.code}');
+      return out;
+    }
+
+    // 3) مستخدمين نفس المحل (للمدير)
+    if (_isManager) {
+      try {
+        final users = await _auth.listUsers();
+        ok('المستخدمين المربوطين بالمحل ده: ${users.length}');
+        for (final u in users) {
+          out.add('     - ${u['username']} (${u['role']})${u['active'] == true ? '' : ' [موقوف]'}');
+        }
+        info('أي مستخدم مش ظاهر هنا shopId بتاعه مختلف. صلّحه من Firestore > users');
+      } catch (_) {
+        info('تعذّر تحميل قائمة المستخدمين');
+      }
+    }
+
+    // 4) بيانات السيرفر
+    try {
+      final newest = await _newestOp(shop);
+      if (newest == null) {
+        info('السيرفر لسه فاضي. محدش رفع بيانات (فعّل المزامنة من الجهاز الأساسي)');
+      } else {
+        ok('السيرفر فيه بيانات. آخر عملية: ${newest.toLocal()}');
+      }
+    } on FsException catch (e) {
+      bad('تعذّر فحص بيانات السيرفر: ${e.code}');
+    }
+
+    // 5) حالة المزامنة على الجهاز
+    if (!enabled) {
+      bad('المزامنة مقفولة على الجهاز ده. فعّلها من الإعدادات');
+    } else {
+      ok('المزامنة مفعّلة. حرف الجهاز: $letter');
+      info('عمليات مستنية الرفع: $pending | مرفوضة: $rejectedCount');
+      if (lastError != null) bad(lastError!);
+    }
+    return out;
   }
 
   /// إلغاء المزامنة على الجهاز ده (البيانات المحلية بتفضل). الطابور اللي لسه مترفعش بيتمسح.
