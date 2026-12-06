@@ -110,4 +110,25 @@ void main() {
       expect(ch.where((c) => c.collection.name == 'suppliers'), isEmpty);
     });
   });
+
+  group('البيانات التجريبية', () {
+    test('أول تشغيل بيبدأ فاضي', () {
+      final d = PosData.empty();
+      expect(d.products, isEmpty);
+      expect(d.customers, isEmpty);
+    });
+
+    test('المسح بيشيل التجريبي وعملياته وبيسيب الحقيقي', () {
+      final d = PosData.sample();
+      d.saveProduct(const Product(id: 1000, name: 'صنف حقيقي', category: 'عام', stock: 5, buyPrice: 1, sellPrice: 2, minStock: 0));
+      final demoSale = d.completeSale([unitLine(d, 1, 2)]);
+      final real = d.completeSale([unitLine(d, 1000, 1)]);
+      final n = d.removeDemoData();
+      expect(n, greaterThanOrEqualTo(9)); // 7 أصناف + 2 عميل + الفاتورة التجريبية
+      expect(d.products.map((p) => p.id), [1000]);
+      expect(d.customers, isEmpty);
+      expect(d.sales.any((s) => s.number == demoSale.number), isFalse);
+      expect(d.sales.any((s) => s.number == real.number), isTrue);
+    });
+  });
 }

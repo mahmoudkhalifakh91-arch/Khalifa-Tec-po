@@ -19,19 +19,19 @@ const _dataKey = 'khalifa_pos_data_v1';
 class PosStore extends ChangeNotifier implements SyncHost {
   PosStore._(this._prefs, this.data, this.loadError);
 
-  /// تحميل البيانات المحفوظة (أو بيانات تجريبية لو أول تشغيل).
+  /// تحميل البيانات المحفوظة (أو بيانات فاضية لو أول تشغيل).
   static Future<PosStore> load({AuthService? auth}) async {
     final prefs = await SharedPreferences.getInstance();
     PosData data;
     String? error;
     final raw = prefs.getString(_dataKey);
     if (raw == null) {
-      data = PosData.sample();
+      data = PosData.empty();
     } else {
       try {
         data = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
       } catch (_) {
-        data = PosData.sample();
+        data = PosData.empty();
         error = 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة';
       }
     }
@@ -378,7 +378,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
       throw PosException('مسح البيانات غير متاح والمزامنة شغالة. ألغِ المزامنة على الجهاز الأول');
     }
     await _prefs.remove(_dataKey);
-    data = PosData.sample();
+    data = PosData.empty();
     _resetCart();
   }
 }

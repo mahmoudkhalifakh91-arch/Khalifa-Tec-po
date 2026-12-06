@@ -146,6 +146,57 @@ class PosData {
         ],
       );
 
+  /// بيانات فاضية (أول تشغيل): من غير أي أصناف أو عملاء تجريبيين.
+  factory PosData.empty() => PosData();
+
+  /// بيمسح البيانات التجريبية اللي جت مع التطبيق (الأصناف والعملاء) وأي عمليات مرتبطة بيها.
+  /// بيطابق الرقم والاسم، فأي صنف أو عميل اتعدّل اسمه أو اتضاف بعد كده مبيتمسحش.
+  /// بيرجّع عدد العناصر اللي اتمسحت.
+  int removeDemoData() {
+    final demo = PosData.sample();
+    final demoProducts = {for (final p in demo.products) p.id: p.name};
+    final demoCustomers = {for (final c in demo.customers) c.id: c.name};
+    final pIds = <int>{
+      for (final p in products)
+        if (demoProducts[p.id] == p.name) p.id,
+    };
+    final cIds = <int>{
+      for (final c in customers)
+        if (demoCustomers[c.id] == c.name) c.id,
+    };
+    var n = 0;
+
+    // الفواتير اللي كل بنودها تجريبية، وأي مرتجع عليها
+    final saleNumbers = <int>{
+      for (final s in sales)
+        if (s.items.isNotEmpty && s.items.every((i) => pIds.contains(i.productId))) s.number,
+    };
+    n += saleNumbers.length;
+    sales.removeWhere((s) => saleNumbers.contains(s.number));
+    final r0 = returns.length;
+    returns.removeWhere((r) => saleNumbers.contains(r.saleNumber));
+    n += r0 - returns.length;
+
+    final pu0 = purchases.length;
+    purchases.removeWhere((p) => pIds.contains(p.productId));
+    n += pu0 - purchases.length;
+
+    // عميل تجريبي لسه عليه فواتير حقيقية مبيتمسحش
+    for (final s in sales) {
+      final id = s.customerId;
+      if (id != null) cIds.remove(id);
+    }
+    final pay0 = payments.length;
+    payments.removeWhere((p) => cIds.contains(p.customerId));
+    n += pay0 - payments.length;
+
+    n += pIds.length + cIds.length;
+    products.removeWhere((p) => pIds.contains(p.id));
+    customers.removeWhere((c) => cIds.contains(c.id));
+    if (n > 0) addLog('حذف البيانات التجريبية', '$n عنصر');
+    return n;
+  }
+
   int newId() => nextId++;
 
   /// تسجيل نشاط (آخر 500 عملية بس).

@@ -11,6 +11,7 @@ import '../store.dart';
 import 'people_screens.dart' show changeMyPasswordDialog;
 import 'sync_card.dart';
 import '../widgets.dart';
+import '../core/pos_data.dart' show PosException;
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -179,6 +180,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
+        if (store.user?.isManager ?? true) ...[
+          const SectionTitle('البيانات التجريبية'),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final go = await confirm(
+                  context,
+                  'هيتم مسح الأصناف والعملاء التجريبيين اللي جم مع التطبيق (زي صنبور مياه وأسمنت بورتلاندي وأحمد محمد) '
+                  'وأي عمليات عليهم. أصنافك وعملاءك الحقيقيين مش هيتأثروا. تكمل؟',
+                );
+                if (!go) return;
+                final n = store.mutate((d) => d.removeDemoData());
+                if (context.mounted) {
+                  toast(context, n == 0 ? 'مفيش بيانات تجريبية' : 'تم مسح $n عنصر تجريبي');
+                }
+              },
+              icon: const Icon(Icons.cleaning_services),
+              label: const Text('حذف البيانات التجريبية'),
+            ),
+          ),
+        ],
         const SectionTitle('منطقة الخطر'),
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -191,7 +214,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (await confirm(
                 context,
                 'هل أنت متأكد؟ هذا سيمسح كل البيانات المخزنة.',
-              )) await store.clearAll();
+              )) {
+                try {
+                  await store.clearAll();
+                } on PosException catch (e) {
+                  if (context.mounted) toast(context, e.message, error: true);
+                }
+              }
             },
             child: const Text('مسح كل البيانات'),
           ),
